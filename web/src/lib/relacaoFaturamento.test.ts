@@ -180,3 +180,19 @@ describe('relação de faturamento', () => {
     expect(l.find((x) => x.clienteId === 'esq')!.janela).toEqual({ de: '2026-10-17', ate: '2026-11-16', ciclo: 17 });
   });
 });
+
+describe('por mês de emissão', () => {
+  it('mês fechado cobra o mês anterior; ciclo cobra o ciclo que fecha no mês', async () => {
+    const { montarFaturamentoEmissao } = await import('./relacaoFaturamento');
+    const base = { apelidos: [], cnpj: '', para: [], cc: [], observacoes: '', regra: 'dia', diaEmissao: 5, inicioLocacao: null, periodoDias: null, ativo: true, atualizadoEm: '' };
+    const cs = [
+      { ...base, id: 'a', nome: 'A', frotas: [{ numero: '1', valor: 300000, descricao: '', inicio: '2026-01-01' }] },
+      { ...base, id: 'b', nome: 'B', cadastro: { cicloDia: '17' }, frotas: [{ numero: '2', valor: 300000, descricao: '', inicio: '2026-01-17' }] },
+    ] as never;
+    const l = montarFaturamentoEmissao('2026-12', cs, [], [], []);
+    expect(l.map((x) => [x.clienteId, x.referencia, x.de, x.ate])).toEqual([
+      ['a', '2026-11', '2026-11-01', '2026-11-30'],
+      ['b', '2026-12', '2026-11-17', '2026-12-16'],
+    ]);
+  });
+});

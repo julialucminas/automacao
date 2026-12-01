@@ -20,6 +20,7 @@ import { dataHora, referenciaAtual } from '../lib/email';
 import type { FrotaOficina } from '../types';
 import { IcAlerta, IcBusca, IcUpload } from '../components/Icones';
 import { gerarExcelOperacoes } from '../lib/exportarExcel';
+import { BalaoJunior, FaturaDoCliente, useFaturamentoEmissao } from '../components/FaturamentoEmissao';
 import { gerarPdfLocacoes, montarRelatorio, type ModeloRelatorio } from '../lib/relatorioLocacoes';
 
 type Linha = { frota: Frota; cliente: Cliente; proxima: string | null; duplicada: boolean };
@@ -97,6 +98,10 @@ export function Frotas() {
     api.listarFaturamentos(`${mesFat}-01`, `${mesFat}-${String(ultimo).padStart(2, '0')}`).then(setFaturamentos, () => setFaturamentos([]));
   }, [mesFat, veFaturas, envios.length]);
   const situacao = useMemo(() => situacaoFaturas(clientes, envios, faturamentos, mesFat), [clientes, envios, faturamentos, mesFat]);
+  // faturamento do mês de emissão, por cliente (só na visão "Por cliente", para quem cuida do faturamento)
+  const fe = useFaturamentoEmissao(mesFat, veFaturas && visao === 'clientes');
+  const [abertaFat, setAbertaFat] = useState<string | null>(null);
+  const [filtroOk, setFiltroOk] = useState<'todas' | 'semOk' | 'comOk' | 'corrigidas' | 'obs'>('todas');
   const sitDe = (l: { cliente: { id: string }; frota: { inicio?: string | null } }) => situacaoDaLocacao(situacao.get(l.cliente.id), l.frota.inicio);
   const estadoDe = (l: { cliente: { id: string }; frota: { inicio?: string | null } }): EstadoFatura => sitDe(l)?.estado ?? 'pendente';
 
@@ -165,6 +170,52 @@ export function Frotas() {
     }
     return [...m.values()].sort((a, b) => a.cliente.nome.localeCompare(b.cliente.nome));
   }, [filtradas]);
+
+  // empresas a mostrar na visão por cliente: as com máquina agora + as que só têm fatura (ex.: devolveram tudo)
+  const gruposCliente = useMemo(() => {
+    let g: { cliente: Cliente; frotas: Linha[] }[] = porCliente;
+    if (fe.linhas.length && filtro === 'todas' && filtroFat === 'todas') {
+      const ja = new Set(g.map((x) => x.cliente.id));
+      const q = chaveEmpresa(busca);
+      const extras = [...fe.porCliente.keys()]
+        .filter((id) => !ja.has(id))
+        .map((id) => clientes.find((c) => c.id === id))
+        .filter((c): c is Cliente => !!c && (!q || chaveEmpresa(c.nome).includes(q)))
+        .map((c) => ({ cliente: c, frotas: [] as Linha[] }));
+      g = [...g, ...extras].sort((a, b) => a.cliente.nome.localeCompare(b.cliente.nome));
+    }
+    if (filtroOk === 'todas' || !fe.linhas.length) return g;
+    return g.filter(({ cliente }) => {
+      const ls = fe.porCliente.get(cliente.id) ?? [];
+      if (!ls.length) return false;
+      if (filtroOk === 'semOk') return !fe.oks.has(cliente.id);
+      if (filtroOk === 'comOk') return fe.oks.has(cliente.id);
+      if (filtroOk === 'corrigidas') return ls.some((l) => fe.corrigida(l));
+      return ls.some((l) => !!fe.observacaoDe(l));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fe muda junto com as linhas/oks
+  }, [porCliente, fe.linhas, fe.oks, fe.porCliente, filtroOk, filtro, filtroFat, busca, clientes]);
+  const contaOk = (f: 'semOk' | 'comOk' | 'corrigidas' | 'obs') =>
+    [...fe.porCliente.entries()].filter(([id, ls]) =>
+      f === 'semOk' ? !fe.oks.has(id) : f === 'comOk' ? fe.oks.has(id) : f === 'corrigidas' ? ls.some((l) => fe.corrigida(l)) : ls.some((l) => !!fe.observacaoDe(l)),
+    ).length;
+  const okProxima = async (id: string) => {
+    try {
+      const novos = await fe.marcarOk(id, true);
+      const ordem = gruposCliente.map((g) => g.cliente.id).filter((x) => fe.porCliente.has(x));
+      const i = ordem.indexOf(id);
+      const prox = [...ordem.slice(i + 1), ...ordem.slice(0, i)].find((x) => !novos.has(x));
+      if (prox) {
+        setAbertaFat(prox);
+        setTimeout(() => document.getElementById(`cli-${prox}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+      } else {
+        setAbertaFat(null);
+        avisar('Todas as empresas do mês estão com ok. 🎉');
+      }
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'Não foi possível salvar.', 'bad');
+    }
+  };
 
   const editar = (c: Cliente) => setEditando(rascunhoDe(c));
   const tirarDaOficina = async (frota: string) => {
@@ -457,8 +508,37 @@ export function Frotas() {
         </section>
       ) : (
         <section aria-label="Locações por cliente" className="flex flex-col gap-3">
-          {porCliente.map((g) => (
-            <div key={g.cliente.id} className="card p-4">
+          {veFaturas && fe.linhas.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5">
+              <span className="text-[13.5px]">
+                <b>Fatura de {mesCurto(mesFat)}:</b> {contaOk('comOk')} de {fe.porCliente.size} empresas com ok
+              </span>
+              <span className="text-[12px] text-ink-3">(mês fechado cobra o mês anterior; ciclo cobra o ciclo que fecha no mês)</span>
+              <span className="ml-auto flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['todas', 'Todas'],
+                    ['semOk', 'Falta ok'],
+                    ['comOk', 'Com ok'],
+                    ['corrigidas', 'Corrigidas'],
+                    ['obs', '💬 Observação do Júnior'],
+                  ] as const
+                ).map(([id, rot]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={filtroOk === id}
+                    onClick={() => setFiltroOk(id)}
+                    className={`h-8 rounded-full border px-3 text-[12.5px] font-semibold ${filtroOk === id ? 'border-ink bg-ink text-white' : 'border-line-strong bg-white text-ink-2'}`}
+                  >
+                    {rot} {id !== 'todas' && <span className="font-normal opacity-70">{contaOk(id)}</span>}
+                  </button>
+                ))}
+              </span>
+            </div>
+          )}
+          {gruposCliente.map((g) => (
+            <div key={g.cliente.id} id={`cli-${g.cliente.id}`} className="card scroll-mt-20 p-4">
               <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
                 <div>
                   {veFaturas && (
@@ -467,9 +547,14 @@ export function Frotas() {
                     </span>
                   )}
                   <b>{g.cliente.nome}</b>
+                  {(fe.porCliente.get(g.cliente.id) ?? []).some((l) => !!fe.observacaoDe(l)) && (
+                    <span className="ml-2 inline-flex align-middle">
+                      <BalaoJunior m={(fe.porCliente.get(g.cliente.id) ?? []).map((l) => fe.observacaoDe(l)).find((m) => !!m)!} />
+                    </span>
+                  )}
                   <span className="ml-2 text-[13px] text-ink-3">
-                    {g.frotas.length} máquina{g.frotas.length > 1 ? 's' : ''}
-                    {veValorFrota && ` · ${formatarReais(g.frotas.reduce((s, l) => s + l.frota.valor, 0))} por mês`}
+                    {g.frotas.length ? `${g.frotas.length} máquina${g.frotas.length > 1 ? 's' : ''}` : 'sem máquina agora'}
+                    {veValorFrota && g.frotas.length > 0 && ` · ${formatarReais(g.frotas.reduce((s, l) => s + l.frota.valor, 0))} por mês`}
                     {` · ${descreverRegra(regraDoCliente(g.cliente))}`}
                   </span>
                 </div>
@@ -502,9 +587,20 @@ export function Frotas() {
                     </button>
                   ))}
               </div>
+              {veFaturas && fe.porCliente.has(g.cliente.id) && (
+                <FaturaDoCliente
+                  cliente={g.cliente}
+                  ls={fe.porCliente.get(g.cliente.id)!}
+                  fe={fe}
+                  aberto={abertaFat === g.cliente.id}
+                  alternar={() => setAbertaFat(abertaFat === g.cliente.id ? null : g.cliente.id)}
+                  okProxima={() => void okProxima(g.cliente.id)}
+                  edita={pode('envio', 2)}
+                />
+              )}
             </div>
           ))}
-          {porCliente.length === 0 && <div className="card px-4 py-6 text-ink-3">Nada encontrado{busca ? ` para “${busca}”` : ' com esse filtro'}.</div>}
+          {gruposCliente.length === 0 && <div className="card px-4 py-6 text-ink-3">Nada encontrado{busca ? ` para “${busca}”` : ' com esse filtro'}.</div>}
         </section>
       )}
 

@@ -49,6 +49,8 @@ export type LinhaFaturamento = {
   fretes: FreteMes[];
   /** período de cobrança do cliente neste mês (mês fechado ou ciclo "dia D") */
   janela: { de: string; ate: string; ciclo: number };
+  /** mês de referência (uso) desta linha — é a chave das correções e da conferência */
+  referencia: string;
   /** sem movimentação de locação: começou antes do sistema/mês, conta desde o dia 1 */
   inicioIncerto: boolean;
   estado: EstadoFatura;
@@ -164,6 +166,7 @@ export function montarFaturamento(
   const ciclos = [...new Set([1, ...clientes.map((c) => cicloDoCliente(c))])];
   return ciclos
     .flatMap((ciclo) => linhasDaJanela(janelaDoMes(mes, ciclo), ciclo, (id) => cicloDe(id) === ciclo, clientes, movimentacoes, envios, faturamentos))
+    .map((l) => ({ ...l, referencia: mes }))
     .sort((a, b) => a.clienteNome.localeCompare(b.clienteNome) || a.de.localeCompare(b.de) || a.frota.localeCompare(b.frota, 'pt-BR', { numeric: true }));
 }
 
@@ -269,6 +272,7 @@ function linhasDaJanela(
       proporcional: trechos.length > 1 || dias30(de, o.ate) < 30,
       fretes,
       janela: { de: S, ate: E, ciclo },
+      referencia: '',
       inicioIncerto: !o.inicio,
       estado: o.estado.estado,
       faturadoEm: o.estado.faturadoEm,
@@ -407,3 +411,18 @@ export function cobrancaDaLinha(l: LinhaFaturamento, aj?: { valor: number | null
 
 /** valor proporcional sobre 30 dias */
 export const valorProporcional = (valor: number, dias: number) => proporcional(valor, dias);
+
+const mesMais = (am: string, n: number) => {
+  const d = new Date(Date.UTC(Number(am.slice(0, 4)), Number(am.slice(5, 7)) - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+/**
+ * O que é faturado no mês de EMISSÃO: mês fechado = o mês anterior (fatura de dezembro cobra novembro);
+ * ciclo "dia D" = o ciclo que fecha no próprio mês (dia 17 em dez = 17/11 a 16/12, faturado no dia 17).
+ */
+export function montarFaturamentoEmissao(mes: string, clientes: Cliente[], movimentacoes: Movimentacao[], envios: Envio[], faturamentos: Faturamento[]): LinhaFaturamento[] {
+  return [
+    ...montarFaturamento(mesMais(mes, -1), clientes, movimentacoes, envios, faturamentos).filter((l) => l.janela.ciclo === 1),
+    ...montarFaturamento(mes, clientes, movimentacoes, envios, faturamentos).filter((l) => l.janela.ciclo > 1),
+  ].sort((a, b) => a.clienteNome.localeCompare(b.clienteNome) || a.de.localeCompare(b.de) || a.frota.localeCompare(b.frota, 'pt-BR', { numeric: true }));
+}

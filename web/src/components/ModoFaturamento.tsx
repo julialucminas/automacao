@@ -23,7 +23,13 @@ const mesSeguinte = (am: string, n: number) => {
 };
 const freteCliente = (l: LinhaFaturamento) => l.fretes.reduce((t, f) => t + (f.quem === 'cliente' ? (f.valor ?? 0) : 0), 0);
 
-type Empresa = { id: string; nome: string; cliente: Cliente | undefined; ls: LinhaFaturamento[]; pendente: boolean };
+type Empresa = {
+  id: string;
+  nome: string;
+  cliente: Cliente | undefined;
+  ls: LinhaFaturamento[];
+  pendente: boolean;
+};
 
 export function ModoFaturamento({ mes, marcas }: { mes: string; marcas: Conferencia[] | null }) {
   const { clientes, movimentacoes, envios, pode, avisar } = useEstado();
@@ -40,8 +46,14 @@ export function ModoFaturamento({ mes, marcas }: { mes: string; marcas: Conferen
     api.listarFaturamentos(`${mes}-01`, fimDoMes(mesSeguinte(mes, 2))).then(setFaturamentos, () => setFaturamentos([]));
   }, [mes, envios.length]);
   useEffect(() => {
-    api.listarAjustesFaturamento(mes).then((l) => setAjustes(new Map(l.map((a) => [a.chave, a]))), () => setAjustes(new Map()));
-    api.listarOkFaturamento(mes).then((l) => setOks(new Map(l.map((o) => [o.clienteId, o]))), () => setOks(new Map()));
+    api.listarAjustesFaturamento(mes).then(
+      (l) => setAjustes(new Map(l.map((a) => [a.chave, a]))),
+      () => setAjustes(new Map()),
+    );
+    api.listarOkFaturamento(mes).then(
+      (l) => setOks(new Map(l.map((o) => [o.clienteId, o]))),
+      () => setOks(new Map()),
+    );
   }, [mes]);
 
   const linhas = useMemo(() => montarFaturamento(mes, clientes, movimentacoes, envios, faturamentos), [mes, clientes, movimentacoes, envios, faturamentos]);
@@ -50,7 +62,13 @@ export function ModoFaturamento({ mes, marcas }: { mes: string; marcas: Conferen
     const m = new Map<string, LinhaFaturamento[]>();
     for (const l of linhas) m.set(l.clienteId, [...(m.get(l.clienteId) ?? []), l]);
     return [...m.entries()]
-      .map(([id, ls]) => ({ id, ls, cliente: porId.get(id), nome: porId.get(id)?.nome ?? ls[0].clienteNome, pendente: ls.some((l) => l.estado !== 'faturado') }))
+      .map(([id, ls]) => ({
+        id,
+        ls,
+        cliente: porId.get(id),
+        nome: porId.get(id)?.nome ?? ls[0].clienteNome,
+        pendente: ls.some((l) => l.estado !== 'faturado'),
+      }))
       .sort((a, b) => a.nome.localeCompare(b.nome));
   }, [linhas, clientes]);
 
@@ -106,12 +124,24 @@ export function ModoFaturamento({ mes, marcas }: { mes: string; marcas: Conferen
           <b className="text-[18px]">{feitas}</b> de {empresas.length} empresas com ok
         </div>
         <div className="h-2 min-w-[120px] flex-1 overflow-hidden rounded-full bg-line-soft">
-          <div className="h-full rounded-full bg-ok transition-all" style={{ width: `${empresas.length ? Math.round((feitas / empresas.length) * 100) : 0}%` }} />
+          <div
+            className="h-full rounded-full bg-ok transition-all"
+            style={{
+              width: `${empresas.length ? Math.round((feitas / empresas.length) * 100) : 0}%`,
+            }}
+          />
         </div>
         <label className="flex items-center gap-1.5 text-[13px]">
           <input type="checkbox" className="accent-ink" checked={soFalta} onChange={(e) => setSoFalta(e.target.checked)} /> só as que faltam
         </label>
-        <input type="search" className="input h-9 w-full max-w-[220px]" placeholder="Buscar empresa ou FT" value={busca} onChange={(e) => setBusca(e.target.value)} aria-label="Buscar empresa ou frota" />
+        <input
+          type="search"
+          className="input h-9 w-full max-w-[220px]"
+          placeholder="Buscar empresa ou FT"
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          aria-label="Buscar empresa ou frota"
+        />
       </div>
 
       <ol className="flex flex-col gap-2">
@@ -128,13 +158,19 @@ export function ModoFaturamento({ mes, marcas }: { mes: string; marcas: Conferen
               className={`scroll-mt-20 overflow-hidden rounded-xl border bg-white ${aberto ? 'border-ink shadow-sm' : ok ? 'border-ok/40' : 'border-line'}`}
             >
               <button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left" onClick={() => (aberto ? setAberta('') : abrir(e.id))} aria-expanded={aberto}>
-                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${ok ? 'bg-ok text-white' : 'border border-line-strong text-ink-3'}`}>{ok ? '✓' : empresas.indexOf(e) + 1}</span>
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${ok ? 'bg-ok text-white' : 'border border-line-strong text-ink-3'}`}>
+                  {ok ? '✓' : empresas.indexOf(e) + 1}
+                </span>
                 <span className="min-w-[160px] flex-1 font-bold">{e.nome}</span>
                 <span className="text-[12.5px] text-ink-3">
                   {e.ls.length} máquina{e.ls.length > 1 ? 's' : ''}
                 </span>
                 {!e.pendente && <Chip tom="ok">já faturada</Chip>}
-                {avisos.length > 0 && !ok && <Chip tom="warn">{avisos.length} aviso{avisos.length > 1 ? 's' : ''}</Chip>}
+                {avisos.length > 0 && !ok && (
+                  <Chip tom="warn">
+                    {avisos.length} aviso{avisos.length > 1 ? 's' : ''}
+                  </Chip>
+                )}
                 <span className="w-[120px] text-right font-mono font-bold">{formatarReais(total(e))}</span>
                 {ok && <span className="w-full text-[11.5px] text-ok sm:w-auto">ok de {ok.por || '—'}</span>}
               </button>
@@ -256,7 +292,11 @@ function DetalheEmpresa({
                     <td className="py-2 text-[12.5px]">
                       <span className="flex flex-wrap gap-1">
                         {l.tipo === 'entrou' && <b className="text-info">entrou {dm(l.de)}</b>}
-                        {(l.tipo === 'devolvida' || l.tipo === 'vendida') && <b className="text-warn-strong">{l.tipo === 'devolvida' ? 'devolvida' : 'vendida'} {dm(l.ate)}</b>}
+                        {(l.tipo === 'devolvida' || l.tipo === 'vendida') && (
+                          <b className="text-warn-strong">
+                            {l.tipo === 'devolvida' ? 'devolvida' : 'vendida'} {dm(l.ate)}
+                          </b>
+                        )}
                         {l.eventos.map((x) => (
                           <span key={x.data + x.tipo} className="text-ink-2">
                             {x.texto}
@@ -334,7 +374,7 @@ function DetalheEmpresa({
   );
 }
 
-function EditarPeriodo({
+export function EditarPeriodo({
   mes,
   l,
   aj,
@@ -424,7 +464,7 @@ function EditarPeriodo({
 }
 
 /** Período de cobrança da empresa, salvo no cadastro: mês fechado ou ciclo a partir de um dia (vale para todos os meses). */
-function CicloCobranca({ cliente, janela }: { cliente: Cliente | undefined; janela: { de: string; ate: string; ciclo: number } }) {
+export function CicloCobranca({ cliente, janela }: { cliente: Cliente | undefined; janela: { de: string; ate: string; ciclo: number } }) {
   const { salvarCliente, pode, avisar } = useEstado();
   const [editando, setEditando] = useState(false);
   const [ciclo, setCiclo] = useState(janela.ciclo > 1);
@@ -483,7 +523,11 @@ function CicloCobranca({ cliente, janela }: { cliente: Cliente | undefined; jane
           }}
           aria-label="Dia de início do ciclo"
         />
-        {ciclo && valido && dia && <span className="text-ink-3">(cobra do dia {n} ao dia {n - 1} do mês seguinte; no mês de referência entra o ciclo que termina nele)</span>}
+        {ciclo && valido && dia && (
+          <span className="text-ink-3">
+            (cobra do dia {n} ao dia {n - 1} do mês seguinte; no mês de referência entra o ciclo que termina nele)
+          </span>
+        )}
       </label>
       {!valido && <span className="text-xs text-bad">O dia vai de 2 a 28.</span>}
       <div className="flex justify-end gap-2">
