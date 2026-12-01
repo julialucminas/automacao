@@ -4,7 +4,7 @@ import { useEstado } from '../state';
 import { api } from '../api';
 import type { AjusteFaturamento, Equipamento, Faturamento as FaturamentoTipo } from '../types';
 import { cobrancaDaLinha, montarFaturamento, ROTULO_TIPO, type LinhaFaturamento } from '../lib/relacaoFaturamento';
-import { situacaoFaturas, ROTULO_FATURA, type EstadoFatura } from '../lib/faturado';
+import { ROTULO_FATURA, type EstadoFatura } from '../lib/faturado';
 import { dataCurta, diasNoMes } from '../lib/calendario';
 import { referenciaAtual, referenciaPorExtenso } from '../lib/email';
 import { formatarReais, lerReais, reaisParaCampo } from '../lib/dinheiro';
@@ -61,7 +61,6 @@ export function Faturamento() {
   }, []);
 
   const linhas = useMemo(() => montarFaturamento(mes, clientes, movimentacoes, envios, faturamentos), [mes, clientes, movimentacoes, envios, faturamentos]);
-  const sit = useMemo(() => situacaoFaturas(clientes, envios, faturamentos, mes), [clientes, envios, faturamentos, mes]);
   const cobrar = (l: LinhaFaturamento) => cobrancaDaLinha(l, ajustes.get(l.chave)).valor;
 
   const passa = (l: LinhaFaturamento, f: Filtro) =>
@@ -194,7 +193,8 @@ export function Faturamento() {
       ) : (
         <div className="flex flex-col gap-3">
           {grupos.map(([cid, ls]) => {
-            const s = sit.get(cid);
+            const fat = ls.find((l) => l.faturadoEm)?.faturadoEm ?? null;
+            const jan = ls[0].janela;
             const pend = ls.filter((l) => l.estado === 'pendente');
             const totalPend = pend.reduce((t, l) => t + cobrar(l), 0);
             const fretePend = pend.reduce((t, l) => t + l.fretes.reduce((x, f) => x + (f.quem === 'cliente' ? (f.valor ?? 0) : 0), 0), 0);
@@ -204,7 +204,8 @@ export function Faturamento() {
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
                     <h2 className="text-[15px] font-bold">{ls[0].clienteNome}</h2>
                     <span className="text-xs text-ink-3">
-                      {s && s.estado !== 'pendente' ? `fatura de ${referenciaPorExtenso(mes).split(' ')[0].toLowerCase()} em ${dataCurta(s.ultima ?? s.quando ?? '')}${s.estado === 'devolvido' ? ' (e-mail voltou)' : ''}` : 'sem fatura no mês ainda'}
+                      {`${jan.ciclo > 1 ? `ciclo dia ${jan.ciclo}: ` : ''}${dataCurta(jan.de)} a ${dataCurta(jan.ate)} · `}
+                      {fat ? `fatura emitida em ${dataCurta(fat)}${ls.some((l) => l.estado === 'devolvido') ? ' (e-mail voltou)' : ''}` : 'fatura ainda não emitida'}
                     </span>
                   </div>
                   <div className="flex items-center gap-3">

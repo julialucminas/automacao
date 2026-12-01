@@ -46,10 +46,13 @@ describe('relação de faturamento', () => {
       mov('locacao', '77', 'esquipa', '2026-11-03', { valor: 90000, modalidade: 'esporadico' }),
       mov('devolucao', '77', 'esquipa', '2026-11-09', { valorAnterior: 90000 }),
     ];
-    const l = montarFaturamento('2026-11', [c], movs, [envio('esquipa', '2026-11-05')], []);
+    // a fatura de 05/11 cobrou outubro; a de 03/12 é a de novembro
+    const antes = montarFaturamento('2026-11', [c], movs, [envio('esquipa', '2026-11-05')], []);
+    expect(antes.every((x) => x.estado === 'pendente')).toBe(true);
+    const l = montarFaturamento('2026-11', [c], movs, [envio('esquipa', '2026-12-03')], []);
     const por = Object.fromEntries(l.map((x) => [x.frota, x]));
     expect(por['40']).toMatchObject({ tipo: 'mes', sugerido: 300000, estado: 'faturado' });
-    expect(por['50']).toMatchObject({ tipo: 'entrou', dias: 14, sugerido: Math.round((350000 * 14) / 30), estado: 'pendente' });
+    expect(por['50']).toMatchObject({ tipo: 'entrou', dias: 14, sugerido: Math.round((350000 * 14) / 30), estado: 'faturado' });
     expect(por['77']).toMatchObject({ tipo: 'devolvida', modalidade: 'esporadico', de: '2026-11-03', ate: '2026-11-09', dias: 7, sugerido: 21000 });
   });
 

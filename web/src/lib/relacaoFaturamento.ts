@@ -11,11 +11,12 @@
  * o mês inteiro dá sempre o valor cheio. A Angelise confere e corrige (o ajuste fica salvo).
  *
  * Situação da fatura:
- * - locação que segue no cliente: a do cliente no mês (situacaoDaLocacao: entrou depois da fatura = a faturar);
+ * - a fatura é emitida DEPOIS do período (ex.: fatura de 03/12 cobra novembro): a linha está faturada quando sai
+ *   uma fatura do cliente com data a partir do fim do período cobrado, até 25 dias depois do fim do período do mês;
  * - devolvida/vendida: "a faturar" desde a devolução, até sair uma fatura do cliente com data na devolução ou depois.
  */
 import type { Cliente, Envio, Faturamento, Frota, Movimentacao } from '../types';
-import { situacaoDaLocacao, situacaoFaturas, type EstadoFatura, type SituacaoFatura } from './faturado';
+import type { EstadoFatura } from './faturado';
 import { diasNoMes } from './calendario';
 
 export type TipoLinha = 'mes' | 'entrou' | 'devolvida' | 'vendida';
@@ -162,12 +163,11 @@ export function montarFaturamento(
   const cicloDe = (id: string) => cicloDoCliente(porIdGeral.get(id));
   const ciclos = [...new Set([1, ...clientes.map((c) => cicloDoCliente(c))])];
   return ciclos
-    .flatMap((ciclo) => linhasDaJanela(mes, janelaDoMes(mes, ciclo), ciclo, (id) => cicloDe(id) === ciclo, clientes, movimentacoes, envios, faturamentos))
+    .flatMap((ciclo) => linhasDaJanela(janelaDoMes(mes, ciclo), ciclo, (id) => cicloDe(id) === ciclo, clientes, movimentacoes, envios, faturamentos))
     .sort((a, b) => a.clienteNome.localeCompare(b.clienteNome) || a.de.localeCompare(b.de) || a.frota.localeCompare(b.frota, 'pt-BR', { numeric: true }));
 }
 
 function linhasDaJanela(
-  mes: string,
   janela: { de: string; ate: string },
   ciclo: number,
   doCiclo: (clienteId: string) => boolean,
@@ -181,7 +181,6 @@ function linhasDaJanela(
   const movs = movimentacoes.filter((m) => m.status === 'aprovada');
   const noMes = (d: string) => d >= S && d <= E;
   const porId = new Map(clientes.map((c) => [c.id, c]));
-  const sit = situacaoFaturas(clientes, envios, faturamentos, mes);
 
   // datas de fatura de cada cliente (qualquer mês), para saber se a devolução já foi cobrada
   const faturasDe = (clienteId: string) =>
@@ -189,6 +188,19 @@ function linhasDaJanela(
       ...envios.filter((e) => e.clienteId === clienteId && e.status !== 'falhou').map((e) => ({ data: e.enviadoEm.slice(0, 10), voltou: e.status === 'devolvido' })),
       ...faturamentos.filter((f) => f.clienteId === clienteId).map((f) => ({ data: f.data, voltou: false })),
     ].sort((a, b) => a.data.localeCompare(b.data));
+
+  // fatura que cobre este período: emitida a partir do fim da linha e até 25 dias depois do fim do período do mês
+  // (uma fatura emitida no começo do mês cobra o mês anterior; a seguinte já é do próximo período)
+  const limite = (() => {
+    const d = new Date(E + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 25);
+    return d.toISOString().slice(0, 10);
+  })();
+  const estadoDoPeriodo = (clienteId: string, ateLinha: string): { estado: EstadoFatura; faturadoEm: string | null } => {
+    const depois = faturasDe(clienteId).filter((f) => f.data >= ateLinha && f.data <= limite);
+    const ok = depois.find((f) => !f.voltou);
+    return ok ? { estado: 'faturado', faturadoEm: ok.data } : depois.length ? { estado: 'devolvido', faturadoEm: depois[0].data } : { estado: 'pendente', faturadoEm: null };
+  };
 
   const reajustes = (clienteId: string, frotas: string[], de: string, ate: string) =>
     movs
@@ -295,7 +307,6 @@ function linhasDaJanela(
       const fim = noFimDoMes(c.id, f.numero, f.valor);
       const hist = historico(movs, fim.numero, c.id, E);
       const inicio = f.inicio ?? hist.inicio;
-      const s = situacaoDaLocacao(sit.get(c.id), f.inicio) as SituacaoFatura | undefined;
       montar({
         c,
         clienteId: c.id,
@@ -307,7 +318,7 @@ function linhasDaJanela(
         ate: E,
         valorFinal: fim.valor,
         hist,
-        estado: { estado: s?.estado ?? 'pendente', faturadoEm: s?.estado === 'pendente' ? null : (s?.quando ?? null) },
+        estado: estadoDoPeriodo(c.id, E),
       });
     }
   }
@@ -330,7 +341,6 @@ function linhasDaJanela(
     if (saiuAntes) continue;
     const inicio = hist.inicio;
     const loc = hist.locacao;
-    const s = situacaoDaLocacao(sit.get(clienteId), inicio) as SituacaoFatura | undefined;
     montar({
       c,
       clienteId,
@@ -342,7 +352,7 @@ function linhasDaJanela(
       ate: E,
       valorFinal: fim.valor,
       hist,
-      estado: { estado: s?.estado ?? 'pendente', faturadoEm: s?.estado === 'pendente' ? null : (s?.quando ?? null) },
+      estado: estadoDoPeriodo(clienteId, E),
     });
   }
 
@@ -355,8 +365,6 @@ function linhasDaJanela(
     const hist = historico(movs, m.frota, clienteId, m.dados.data);
     // modalidade: a da movimentação de locação que começou isto
     const loc = movs.find((x) => x.tipo === 'locacao' && x.clienteId === clienteId && x.frota === hist.frotas[0] && x.dados.data === hist.inicio);
-    const depois = faturasDe(clienteId).filter((f) => f.data >= m.dados.data);
-    const ok = depois.find((f) => !f.voltou);
     montar({
       c,
       clienteId,
@@ -368,7 +376,7 @@ function linhasDaJanela(
       ate: m.dados.data,
       valorFinal: m.dados.valorAnterior,
       hist,
-      estado: ok ? { estado: 'faturado', faturadoEm: ok.data } : depois.length ? { estado: 'devolvido', faturadoEm: depois[0].data } : { estado: 'pendente', faturadoEm: null },
+      estado: estadoDoPeriodo(clienteId, m.dados.data),
       saida: m,
     });
   }
