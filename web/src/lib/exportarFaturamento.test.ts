@@ -31,32 +31,26 @@ describe('planilha do faturamento', () => {
     { referencia: '2026-11', clienteId: 'cimbra', frota: '50', status: 'ok', valor: 300000, descricao: '', observacao: '', quando: '', usuario: 'Júnior' },
   ];
   const aj: AjusteFaturamento = { mes: '2026-11', chave: linhas.find((l) => l.clienteId === 'cimbra')!.chave, valor: 110000, obs: 'combinado 11 dias', atualizadoEm: '', atualizadoPor: 'Angelise' };
-  const p = montarPlanilhaFaturamento({ mes: '2026-11', hoje: '2026-12-01', linhas, clientes, ajustes: new Map([[aj.chave, aj]]), conferencia, fichas: new Map() });
+  const p = montarPlanilhaFaturamento({ mes: '2026-11', linhas, clientes, ajustes: new Map([[aj.chave, aj]]), conferencia });
+  const rows = (p.dados[0] as { value: unknown }[][]).map((r) => r.map((c) => c.value));
 
-  it('totais com valor corrigido e frete do cliente', () => {
-    expect(p.resumo.pendentes).toBe(4);
-    expect(p.resumo.total).toBe(110000 + 40000 + Math.round((360000 * 6) / 30) + 280000 + 100000);
-    expect(p.resumo.prontos).toBe(1); // só a ESQUIPA não tem aviso
-  });
-
-  it('avisos: correção na conferência, frete sem valor, sem e-mail, não conferida, devolução proporcional', () => {
-    const textos = (p.dados[1] as { value: unknown }[][]).slice(1).map((r) => `${r[0].value}|${r[1].value}|${r[3].value}`);
-    expect(textos.some((t) => t.startsWith('🔴') && t.includes('WEIR') && t.includes('valor é 1.200'))).toBe(true);
-    expect(textos.some((t) => t.startsWith('🔴') && t.includes('ORTHO') && t.includes('sem e-mail'.replace('sem e-mail', 'Cliente sem e-mail')))).toBe(true);
-    expect(textos.some((t) => t.startsWith('🔴') && t.includes('ORTHO') && t.includes('Frete entrega 25/11'))).toBe(true);
-    expect(textos.some((t) => t.startsWith('🟡') && t.includes('ORTHO') && t.includes('Ainda não conferida'))).toBe(true);
-    expect(textos.some((t) => t.startsWith('🟡') && t.includes('CIMBRA') && t.includes('Devolvida em 10/11'))).toBe(true);
-    expect(textos.some((t) => t.startsWith('🔵') && t.includes('CIMBRA') && t.includes('corrigido pelo financeiro'))).toBe(true);
-    // por cliente: quem tem 🔴 vem primeiro, pronto por último
-    const ordem = (p.dados[2] as { value: unknown }[][]).slice(1).map((r) => [r[0].value, String(r[1].value).slice(0, 2)]);
-    expect(ordem[ordem.length - 1]).toEqual(['ESQUIPA', '🟢']);
+  it('uma linha por locação, total com valor corrigido e frete', () => {
+    expect(rows[0]).toEqual(['Cliente', 'CNPJ', 'Máquina', 'De', 'Até', 'Dias', 'Valor mensal', 'Valor a cobrar', 'Frete', 'Total', 'Situação', 'Observação']);
+    const cimbra = rows.find((r) => r[0] === 'CIMBRA')!;
+    expect(cimbra.slice(5, 11)).toEqual([10, 3000, 1100, 400, 1500, 'A faturar']);
+    expect(cimbra[11]).toBe('Devolvida em 10/11 - proporcional; valor corrigido: combinado 11 dias');
+    expect(rows.find((r) => r[0] === 'WEIR')![11]).toBe('correção na conferência: valor é 1.200');
+    expect(rows.find((r) => r[0] === 'ORTHO')![11]).toContain('Frete entrega 25/11: cliente (sem valor)');
+    const total = rows[rows.length - 1];
+    expect(total[0]).toBe('Total a faturar');
+    expect(total[9]).toBe((110000 + 40000 + Math.round((360000 * 6) / 30) + 280000 + 100000) / 100);
   });
 
   it('gera um .xlsx que abre', async () => {
     const out = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.SAIDA_XLSX ?? '/tmp/faturamento-teste.xlsx';
     await writeXlsxFile(p.dados as never, { sheets: p.sheets, columns: p.columns, stickyRowsCount: 1, filePath: out } as never);
-    const lido = await readXlsxFile(out, { sheet: 'Por cliente' });
+    const lido = await readXlsxFile(out);
     expect(lido[0][0]).toBe('Cliente');
-    expect(lido.length).toBe(5);
+    expect(lido.length).toBe(7);
   });
 });

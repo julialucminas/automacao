@@ -94,7 +94,7 @@ export function Faturamento() {
     setExportando(true);
     try {
       const conferencia = await api.listarConferencia(mes).catch(() => null);
-      await gerarExcelFaturamento({ mes, hoje: new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10), linhas, clientes, ajustes, conferencia, fichas });
+      await gerarExcelFaturamento({ mes, linhas, clientes, ajustes, conferencia });
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'Não foi possível gerar a planilha.', 'bad');
     } finally {
@@ -145,7 +145,7 @@ export function Faturamento() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" className="btn-primary btn-sm" disabled={exportando || !linhas.length} onClick={() => void exportar()} title="Planilha com avisos, por cliente e por máquina, para quem emite as faturas">
+          <button type="button" className="btn-primary btn-sm" disabled={exportando || !linhas.length} onClick={() => void exportar()} title="Lista de faturamento do mês em Excel">
             {exportando ? 'Gerando…' : '⬇ Exportar Excel'}
           </button>
           <button type="button" className="btn-secondary btn-sm mr-2" onClick={() => setLancando({})}>

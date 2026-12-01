@@ -149,16 +149,8 @@ export function ConferenciaMes() {
   const exportar = async () => {
     setExportando(true);
     try {
-      const [ajs, eqs] = await Promise.all([api.listarAjustesFaturamento(ref).catch(() => []), api.listarEquipamentos().catch(() => [])]);
-      await gerarExcelFaturamento({
-        mes: ref,
-        hoje: new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10),
-        linhas: linhas.map((x) => x.l),
-        clientes,
-        ajustes: new Map(ajs.map((a) => [a.chave, a])),
-        conferencia: marcas,
-        fichas: new Map(eqs.map((e) => [e.frota, e])),
-      });
+      const ajs = await api.listarAjustesFaturamento(ref).catch(() => []);
+      await gerarExcelFaturamento({ mes: ref, linhas: linhas.map((x) => x.l), clientes, ajustes: new Map(ajs.map((a) => [a.chave, a])), conferencia: marcas });
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'Não foi possível gerar a planilha.', 'bad');
     } finally {
@@ -196,8 +188,8 @@ export function ConferenciaMes() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-secondary" disabled={exportando || marcas === null} onClick={() => void exportar()} title="Planilha para o financeiro emitir as faturas: avisos, por cliente e por máquina">
-          {exportando ? 'Gerando…' : '⬇ Excel para o financeiro'}
+        <button type="button" className="btn-secondary" disabled={exportando || marcas === null} onClick={() => void exportar()} title="Lista de faturamento do mês em Excel">
+          {exportando ? 'Gerando…' : '⬇ Exportar Excel'}
         </button>
         <div className="flex items-center gap-1 rounded-xl border border-line bg-white p-1">
           <button type="button" className="btn btn-sm h-10 w-10 justify-center" aria-label="Mês anterior" onClick={() => setRef(mudarMes(ref, -1))}>
