@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dias30, montarFaturamento, textoFrete } from './relacaoFaturamento';
+import { dias30, janelaDoMes, montarFaturamento, textoFrete } from './relacaoFaturamento';
 import type { Cliente, Envio, Faturamento, Movimentacao, TipoMov, DadosMov } from '../types';
 
 const cli = (id: string, frotas: Cliente['frotas'] = []) =>
@@ -146,5 +146,34 @@ describe('relação de faturamento', () => {
       ['c', '40', 'mes', 30],
       ['c', '60', 'entrou', 27],
     ]);
+  });
+
+  it('ciclo de cobrança salvo no cliente: o ciclo que termina no mês, sobre 30 dias', () => {
+    expect(janelaDoMes('2026-11', 1)).toEqual({ de: '2026-11-01', ate: '2026-11-30' });
+    expect(janelaDoMes('2026-11', 17)).toEqual({ de: '2026-10-17', ate: '2026-11-16' });
+    expect(janelaDoMes('2027-01', 10)).toEqual({ de: '2026-12-10', ate: '2027-01-09' });
+    expect(dias30('2026-10-17', '2026-11-16')).toBe(30);
+    expect(dias30('2027-01-17', '2027-02-16')).toBe(30);
+    const comCiclo = (id: string, frotas: Cliente['frotas']) => ({ ...cli(id, frotas), cadastro: { cicloDia: '17' } }) as Cliente;
+    const cs = [
+      comCiclo('esq', [
+        { numero: '40', valor: 300000, descricao: '', inicio: '2026-01-17' },
+        { numero: '50', valor: 300000, descricao: '', inicio: '2026-11-01' },
+      ]),
+      cli('ad', [{ numero: '43', valor: 320000, descricao: '', inicio: '2026-01-01' }]),
+    ];
+    const movs = [
+      mov('locacao', '50', 'esq', '2026-11-01', { valor: 300000 }),
+      mov('locacao', '9', 'esq', '2026-01-17', { valor: 300000 }),
+      mov('devolucao', '9', 'esq', '2026-10-26', { valorAnterior: 300000 }),
+    ];
+    const l = montarFaturamento('2026-11', cs, movs, [], []);
+    expect(l.map((x) => [x.clienteId, x.frota, x.tipo, x.de, x.ate, x.dias, x.sugerido])).toEqual([
+      ['ad', '43', 'mes', '2026-11-01', '2026-11-30', 30, 320000],
+      ['esq', '9', 'devolvida', '2026-10-17', '2026-10-26', 10, 100000],
+      ['esq', '40', 'mes', '2026-10-17', '2026-11-16', 30, 300000],
+      ['esq', '50', 'entrou', '2026-11-01', '2026-11-16', 16, 160000],
+    ]);
+    expect(l.find((x) => x.clienteId === 'esq')!.janela).toEqual({ de: '2026-10-17', ate: '2026-11-16', ciclo: 17 });
   });
 });

@@ -48,7 +48,7 @@ export type Cliente = {
 
 export const CAMPOS_CADASTRO = [
   'razaoSocial', 'nomeFantasia', 'inscricaoEstadual', 'endereco', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cep',
-  'enderecoCobranca', 'celular', 'funcao', 'atividade', 'condPagamento', 'codigoLocacao', 'conferir',
+  'enderecoCobranca', 'celular', 'funcao', 'atividade', 'condPagamento', 'codigoLocacao', 'conferir', 'cicloDia',
 ] as const;
 export type CadastroCliente = Partial<Record<(typeof CAMPOS_CADASTRO)[number], string>>;
 
@@ -583,6 +583,14 @@ const MIGRACOES = [
   // 37: correção do período cobrado na relação de faturamento (modo faturamento)
   `ALTER TABLE faturamento_ajustes ADD COLUMN de TEXT;
    ALTER TABLE faturamento_ajustes ADD COLUMN ate TEXT;`,
+  // 38: modo faturamento — empresa conferida pelo financeiro no mês ("ok, próxima")
+  `CREATE TABLE faturamento_ok (
+     mes TEXT NOT NULL,
+     cliente_id TEXT NOT NULL,
+     em TEXT NOT NULL,
+     usuario_id INTEGER REFERENCES usuarios(id),
+     PRIMARY KEY (mes, cliente_id)
+   );`,
 ];
 
 export function abrirBanco(caminho: string) {
@@ -927,6 +935,19 @@ export function repositorio(db: Banco) {
       ).map((r) => ({ clienteId: r.cliente_id, data: r.data, marcadoEm: r.marcado_em, marcadoPor: r.nome, origem: r.origem === 'envio' ? 'envio' : 'manual' }));
     },
     baixarLiberacoesFaturar,
+
+    // ---------- modo faturamento: empresas com ok no mês ----------
+    listarOkFaturamento(mes: string): { clienteId: string; em: string; por: string }[] {
+      return (
+        db
+          .prepare(`SELECT o.cliente_id, o.em, COALESCE(u.nome, '') AS nome FROM faturamento_ok o LEFT JOIN usuarios u ON u.id = o.usuario_id WHERE o.mes = ?`)
+          .all(mes) as { cliente_id: string; em: string; nome: string }[]
+      ).map((r) => ({ clienteId: r.cliente_id, em: r.em, por: r.nome }));
+    },
+    marcarOkFaturamento(mes: string, clienteId: string, ok: boolean, usuarioId: number) {
+      if (ok) db.prepare('INSERT INTO faturamento_ok (mes, cliente_id, em, usuario_id) VALUES (?, ?, ?, ?) ON CONFLICT (mes, cliente_id) DO UPDATE SET em = excluded.em, usuario_id = excluded.usuario_id').run(mes, clienteId, agora(), usuarioId);
+      else db.prepare('DELETE FROM faturamento_ok WHERE mes = ? AND cliente_id = ?').run(mes, clienteId);
+    },
 
     // ---------- relação de faturamento: correções ----------
     listarAjustesFaturamento(mes: string): AjusteFaturamento[] {

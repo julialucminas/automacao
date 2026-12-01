@@ -73,6 +73,7 @@ export type EnvioPedido = {
   dataFaturamento?: string | null;
 };
 
+export type OkFaturamento = { clienteId: string; em: string; por: string };
 export type ItemCompletarCadastro = { id: string; cadastro: CadastroCliente; cnpj?: string; contato?: string; telefone?: string };
 export type ResultadoCompletarCadastro = { atualizados: number; cnpjDiferente: { id: string; nome: string; atual: string; planilha: string }[] };
 export type ResultadoTeste = { ok: boolean; para: string; copiaEmEnviados: boolean; detalhe: string };
@@ -94,6 +95,9 @@ export interface Api {
   listarFaturamentos(de: string, ate: string): Promise<Faturamento[]>;
   /** correções do valor a cobrar na relação de faturamento */
   listarAjustesFaturamento(mes: string): Promise<AjusteFaturamento[]>;
+  /** modo faturamento: empresas com ok no mês */
+  listarOkFaturamento(mes: string): Promise<OkFaturamento[]>;
+  marcarOkFaturamento(mes: string, clienteId: string, ok: boolean): Promise<OkFaturamento[]>;
   salvarAjusteFaturamento(mes: string, chave: string, valor: number | null, obs: string, periodo?: { de: string | null; ate: string | null }): Promise<{ ajuste: AjusteFaturamento | null }>;
   marcarFaturado(clienteId: string, data: string): Promise<void>;
   desmarcarFaturado(clienteId: string, data: string): Promise<void>;

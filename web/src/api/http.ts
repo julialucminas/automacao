@@ -88,6 +88,8 @@ export const httpApi: Api = {
 
   listarFaturamentos: (de, ate) => chamar('GET', `/api/faturamentos?de=${de}&ate=${ate}`),
   listarAjustesFaturamento: (mes) => chamar('GET', `/api/faturamento-ajustes?mes=${mes}`),
+  listarOkFaturamento: (mes) => chamar('GET', `/api/faturamento-ok?mes=${mes}`),
+  marcarOkFaturamento: (mes, clienteId, ok) => chamar('PUT', '/api/faturamento-ok', { mes, clienteId, ok }),
   salvarAjusteFaturamento: (mes, chave, valor, obs, periodo) => chamar('PUT', '/api/faturamento-ajustes', { mes, chave, valor, obs, de: periodo?.de ?? null, ate: periodo?.ate ?? null }),
   marcarFaturado: async (clienteId, data) => {
     await chamar('POST', '/api/faturamentos', { clienteId, data });

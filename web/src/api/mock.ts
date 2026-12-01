@@ -262,6 +262,12 @@ export const mockApi: Api = {
     return novo;
   },
 
+  async listarOkFaturamento() {
+    return [];
+  },
+  async marcarOkFaturamento() {
+    return [];
+  },
   async listarAjustesFaturamento(mes) {
     return [...AJUSTES_DEMO.values()].filter((a) => a.mes === mes);
   },

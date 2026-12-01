@@ -485,3 +485,24 @@ describe('editar e excluir movimentação', () => {
     expect((await como('junior')('DELETE', `/api/movimentacoes/${m.id}`)).statusCode).toBe(200);
   });
 });
+
+describe('ciclo de cobrança no cadastro', () => {
+  it('guarda o dia (2 a 28); 1 = mês fechado', async () => {
+    const a = como('angelise');
+    const c = (await a('POST', '/api/clientes', { nome: 'CICLO', para: ['c@c.com'], cadastro: { cicloDia: '17' } })).json();
+    expect(c.cadastro.cicloDia).toBe('17');
+    expect((await a('PUT', `/api/clientes/${c.id}`, { ...c, cadastro: { cicloDia: '31' } })).statusCode).toBe(400);
+    expect((await a('PUT', `/api/clientes/${c.id}`, { ...c, cadastro: { cicloDia: '1' } })).json().cadastro.cicloDia).toBeUndefined();
+  });
+});
+
+describe('modo faturamento: ok por empresa', () => {
+  it('marca e desmarca no mês; operação não marca', async () => {
+    const a = como('angelise');
+    const c = (await a('POST', '/api/clientes', { nome: 'OKZ', para: ['o@k.com'] })).json();
+    expect((await a('PUT', '/api/faturamento-ok', { mes: '2026-11', clienteId: c.id, ok: true })).json()).toEqual([expect.objectContaining({ clienteId: c.id, por: 'Angelise' })]);
+    expect((await a('GET', '/api/faturamento-ok?mes=2026-12')).json()).toEqual([]);
+    expect((await a('PUT', '/api/faturamento-ok', { mes: '2026-11', clienteId: c.id, ok: false })).json()).toEqual([]);
+    expect((await como('junior')('PUT', '/api/faturamento-ok', { mes: '2026-11', clienteId: c.id, ok: true })).statusCode).toBe(403);
+  });
+});

@@ -189,6 +189,12 @@ export function lerCadastro(v: unknown): CadastroCliente {
     const t = texto(o[k], k, k === 'conferir' ? 600 : 250);
     if (t) c[k] = t;
   }
+  if (c.cicloDia) {
+    const n = Number(c.cicloDia);
+    if (!Number.isInteger(n) || n < 1 || n > 28) throw new Invalido('O dia do ciclo de cobrança vai de 1 a 28.');
+    if (n === 1) delete c.cicloDia;
+    else c.cicloDia = String(n);
+  }
   return c;
 }
 
@@ -373,6 +379,15 @@ export function criarApp(
     if ((de && !ate) || (!de && ate)) throw new Invalido('Informe o início e o fim do período.');
     if (de && ate && de > ate) throw new Invalido('O início do período está depois do fim.');
     return { ajuste: repo.salvarAjusteFaturamento(mes, chave, valor, texto(b.obs, 'obs', 500), req.usuario.id, { de, ate }) };
+  });
+
+  app.get<{ Querystring: { mes?: string } }>('/api/faturamento-ok', { preHandler: exigir(1, 'envio') }, async (req) => repo.listarOkFaturamento(lerMes(req.query.mes)));
+  app.put('/api/faturamento-ok', { preHandler: exigir(2, 'envio') }, async (req) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const mes = lerMes(b.mes);
+    const cliente = repo.buscarCliente(typeof b.clienteId === 'string' ? b.clienteId : '');
+    repo.marcarOkFaturamento(mes, cliente.id, b.ok === true, req.usuario.id);
+    return repo.listarOkFaturamento(mes);
   });
 
   // ---------- faturamentos (calendário) ----------

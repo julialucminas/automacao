@@ -704,7 +704,8 @@ function DadosCadastrais({ d, setD }: { d: Rascunho; setD: (r: Rascunho) => void
         {campo('celular', 'sm:col-span-2')}
         {campo('funcao', 'sm:col-span-2')}
         {campo('atividade', 'sm:col-span-2')}
-        {campo('condPagamento', 'sm:col-span-6')}
+        {campo('condPagamento', 'sm:col-span-4')}
+        {campo('cicloDia', 'sm:col-span-2')}
       </div>
     </details>
   );

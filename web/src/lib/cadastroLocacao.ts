@@ -108,6 +108,7 @@ export const ROTULO_CADASTRO: Record<keyof CadastroCliente, string> = {
   condPagamento: 'Cond. de pagamento (locação)',
   codigoLocacao: 'Código no sistema de locação',
   conferir: 'Conferir',
+  cicloDia: 'Dia de início do ciclo de cobrança',
 };
 
 const soDigitos = (x: string) => x.replace(/\D/g, '');

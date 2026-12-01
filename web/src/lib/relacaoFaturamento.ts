@@ -46,6 +46,8 @@ export type LinhaFaturamento = {
   /** não é o mês cheio de um valor só (entrou/saiu no meio, troca com valor novo, reajuste) */
   proporcional: boolean;
   fretes: FreteMes[];
+  /** período de cobrança do cliente neste mês (mês fechado ou ciclo "dia D") */
+  janela: { de: string; ate: string; ciclo: number };
   /** sem movimentação de locação: começou antes do sistema/mês, conta desde o dia 1 */
   inicioIncerto: boolean;
   estado: EstadoFatura;
@@ -59,9 +61,34 @@ function dia30(iso: string): number {
   if (iso === ultimoDia(iso.slice(0, 7))) return 30;
   return Math.min(Number(iso.slice(8, 10)), 30);
 }
-/** dias cobrados entre duas datas do mesmo mês, contando as duas pontas, sobre 30 */
+/** posição da data num calendário comercial (todo mês com 30 dias) */
+const pos30 = (iso: string) => Number(iso.slice(0, 4)) * 360 + (Number(iso.slice(5, 7)) - 1) * 30 + dia30(iso);
+/** dias cobrados entre duas datas, contando as duas pontas, sobre 30 (vale também para ciclo que atravessa o mês) */
 export function dias30(de: string, ate: string): number {
-  return Math.max(0, dia30(ate) - dia30(de) + 1);
+  return Math.max(0, pos30(ate) - pos30(de) + 1);
+}
+
+/** dia em que começa o ciclo de cobrança do cliente (1 = mês fechado, do dia 1 ao último dia) */
+export function cicloDoCliente(c: { cadastro?: { cicloDia?: string } } | undefined): number {
+  const n = Number(c?.cadastro?.cicloDia);
+  return Number.isInteger(n) && n >= 2 && n <= 28 ? n : 1;
+}
+
+/**
+ * Período de cobrança do mês de referência: mês fechado (dia 1 ao último) ou, com ciclo no dia D,
+ * o ciclo que TERMINA no mês (ex.: dia 17 em nov/2026 = 17/10/2026 a 16/11/2026), já fechado na conferência.
+ */
+export function janelaDoMes(mes: string, ciclo: number): { de: string; ate: string } {
+  if (ciclo <= 1) return { de: `${mes}-01`, ate: ultimoDia(mes) };
+  const d = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)) - 2, 1));
+  const anterior = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  const dd = String(ciclo).padStart(2, '0');
+  return { de: `${anterior}-${dd}`, ate: diaAnteriorIso(`${mes}-${dd}`) };
+}
+function diaAnteriorIso(iso: string) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
 }
 const diaAnterior = (iso: string) => {
   const d = new Date(iso + 'T00:00:00Z');
@@ -130,8 +157,27 @@ export function montarFaturamento(
   envios: Envio[],
   faturamentos: Faturamento[],
 ): LinhaFaturamento[] {
-  const S = `${mes}-01`;
-  const E = ultimoDia(mes);
+  // cada ciclo de cobrança (mês fechado ou "dia D") tem a sua janela; o cliente sem cadastro (excluído) fica no mês fechado
+  const porIdGeral = new Map(clientes.map((c) => [c.id, c]));
+  const cicloDe = (id: string) => cicloDoCliente(porIdGeral.get(id));
+  const ciclos = [...new Set([1, ...clientes.map((c) => cicloDoCliente(c))])];
+  return ciclos
+    .flatMap((ciclo) => linhasDaJanela(mes, janelaDoMes(mes, ciclo), ciclo, (id) => cicloDe(id) === ciclo, clientes, movimentacoes, envios, faturamentos))
+    .sort((a, b) => a.clienteNome.localeCompare(b.clienteNome) || a.de.localeCompare(b.de) || a.frota.localeCompare(b.frota, 'pt-BR', { numeric: true }));
+}
+
+function linhasDaJanela(
+  mes: string,
+  janela: { de: string; ate: string },
+  ciclo: number,
+  doCiclo: (clienteId: string) => boolean,
+  clientes: Cliente[],
+  movimentacoes: Movimentacao[],
+  envios: Envio[],
+  faturamentos: Faturamento[],
+): LinhaFaturamento[] {
+  const S = janela.de;
+  const E = janela.ate;
   const movs = movimentacoes.filter((m) => m.status === 'aprovada');
   const noMes = (d: string) => d >= S && d <= E;
   const porId = new Map(clientes.map((c) => [c.id, c]));
@@ -210,6 +256,7 @@ export function montarFaturamento(
       sugerido: trechos.reduce((s, t) => s + t.cobrar, 0),
       proporcional: trechos.length > 1 || dias30(de, o.ate) < 30,
       fretes,
+      janela: { de: S, ate: E, ciclo },
       inicioIncerto: !o.inicio,
       estado: o.estado.estado,
       faturadoEm: o.estado.faturadoEm,
@@ -242,7 +289,7 @@ export function montarFaturamento(
   };
 
   // 1) locações que seguem no cliente
-  for (const c of clientes) {
+  for (const c of clientes.filter((x) => doCiclo(x.id))) {
     for (const f of c.frotas) {
       if (f.inicio && f.inicio > E) continue;
       const fim = noFimDoMes(c.id, f.numero, f.valor);
@@ -270,7 +317,7 @@ export function montarFaturamento(
   for (const m of movs) {
     if ((m.tipo !== 'devolucao' && m.tipo !== 'venda') || m.dados.data <= E || m.dados.valorAnterior == null) continue;
     const clienteId = m.tipo === 'venda' ? clienteDaVenda(movs, m) : m.clienteId;
-    if (!clienteId) continue;
+    if (!clienteId || !doCiclo(clienteId)) continue;
     const c = porId.get(clienteId);
     const completo = historico(movs, m.frota, clienteId, m.dados.data);
     if (completo.inicio && completo.inicio > E) continue; // essa locação começou depois do mês
@@ -303,7 +350,7 @@ export function montarFaturamento(
   for (const m of movs) {
     if ((m.tipo !== 'devolucao' && m.tipo !== 'venda') || !noMes(m.dados.data) || m.dados.valorAnterior == null) continue;
     const clienteId = m.tipo === 'venda' ? clienteDaVenda(movs, m) : m.clienteId;
-    if (!clienteId) continue;
+    if (!clienteId || !doCiclo(clienteId)) continue;
     const c = porId.get(clienteId);
     const hist = historico(movs, m.frota, clienteId, m.dados.data);
     // modalidade: a da movimentação de locação que começou isto

@@ -19,7 +19,7 @@ export type Frota = {
 
 export const CAMPOS_CADASTRO = [
   'razaoSocial', 'nomeFantasia', 'inscricaoEstadual', 'endereco', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cep',
-  'enderecoCobranca', 'celular', 'funcao', 'atividade', 'condPagamento', 'codigoLocacao', 'conferir',
+  'enderecoCobranca', 'celular', 'funcao', 'atividade', 'condPagamento', 'codigoLocacao', 'conferir', 'cicloDia',
 ] as const;
 /** Dados cadastrais do cliente (boa parte vem do sistema de locação). Campo vazio = ausente. */
 export type CadastroCliente = Partial<Record<(typeof CAMPOS_CADASTRO)[number], string>>;
