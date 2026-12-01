@@ -3,7 +3,7 @@ import writeXlsxFile from 'write-excel-file/node';
 import readXlsxFile from 'read-excel-file/node';
 import type { Cliente, Movimentacao, TipoMov, DadosMov, Conferencia, AjusteFaturamento } from '../types';
 import { montarFaturamento } from './relacaoFaturamento';
-import { montarPlanilhaFaturamento } from './exportarFaturamento';
+import { CORRIGIDO, montarPlanilhaFaturamento } from './exportarFaturamento';
 
 const cli = (id: string, frotas: Cliente['frotas'] = [], extra: Partial<Cliente> = {}) =>
   ({ id, nome: id.toUpperCase(), apelidos: [], cnpj: '11.111.111/0001-11', para: [`fin@${id}.com`], cc: [], observacoes: '', regra: 'dia', diaEmissao: 5, inicioLocacao: null, periodoDias: null, frotas, ativo: true, atualizadoEm: '', ...extra }) as Cliente;
@@ -44,6 +44,13 @@ describe('planilha do faturamento', () => {
     const total = rows[rows.length - 1];
     expect(total[0]).toBe('Total a faturar');
     expect(total[9]).toBe((110000 + 40000 + Math.round((360000 * 6) / 30) + 280000 + 100000) / 100);
+  });
+
+  it('linha corrigida (financeiro ou conferência) fica amarela; as outras não', () => {
+    const cor = (nome: string) => (p.dados[0] as { value: unknown; backgroundColor?: string }[][]).find((r) => r[0].value === nome)!.map((c) => c.backgroundColor);
+    expect(cor('CIMBRA').every((c) => c === CORRIGIDO)).toBe(true);
+    expect(cor('WEIR').every((c) => c === CORRIGIDO)).toBe(true);
+    expect(cor('ESQUIPA').some(Boolean)).toBe(false);
   });
 
   it('gera um .xlsx que abre', async () => {

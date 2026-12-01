@@ -7,11 +7,12 @@ import { paraData } from './calendario';
  * Monta só os dados (testável); quem grava o .xlsx é gerarExcelFaturamento.
  */
 
-type Celula = { value: string | number | Date | null; type?: StringConstructor | NumberConstructor | DateConstructor; format?: string; fontWeight?: 'bold' };
+type Celula = { value: string | number | Date | null; type?: StringConstructor | NumberConstructor | DateConstructor; format?: string; fontWeight?: 'bold'; backgroundColor?: string };
 type Linha = Celula[];
 
 const MOEDA = '"R$" #,##0.00';
 const DATA = 'dd/mm/yyyy';
+export const CORRIGIDO = '#FFE699';
 const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 export type EntradaPlanilha = {
@@ -56,7 +57,7 @@ export function montarPlanilhaFaturamento(e: EntradaPlanilha) {
       soma += valor;
       somaFrete += frete;
     }
-    linhas.push([
+    const linha: Linha = [
       t(l.clienteNome),
       t(porId.get(l.clienteId)?.cnpj),
       t(l.frotas.map((n) => `FT${n}`).join(' > ')),
@@ -69,7 +70,10 @@ export function montarPlanilhaFaturamento(e: EntradaPlanilha) {
       r(valor + frete),
       t(l.estado === 'faturado' ? `Faturado${l.faturadoEm ? ` ${dm(l.faturadoEm)}` : ''}` : l.estado === 'devolvido' ? 'E-mail voltou' : 'A faturar'),
       t(obs.join('; ')),
-    ]);
+    ];
+    // corrigido (pelo financeiro ou na conferência): linha em amarelo para chamar atenção
+    const corrigido = aj?.valor != null || m?.status === 'alterado';
+    linhas.push(corrigido ? linha.map((c) => ({ ...c, backgroundColor: CORRIGIDO })) : linha);
   }
   linhas.push(Array.from({ length: 12 }, vazio));
   linhas.push([cab('Total a faturar'), vazio(), vazio(), vazio(), vazio(), vazio(), vazio(), { ...r(soma), fontWeight: 'bold' }, { ...r(somaFrete), fontWeight: 'bold' }, { ...r(soma + somaFrete), fontWeight: 'bold' }, vazio(), vazio()]);
