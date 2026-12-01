@@ -618,7 +618,20 @@ export function operacoes(db: Banco, repo: Repositorio, fichas?: Fichas) {
 
     marcarConferencia(c: { referencia: string; clienteId: string; frota: string; status: Conferencia['status']; observacao: string }, usuarioId: number) {
       const cli = repo.buscarCliente(c.clienteId);
-      const f = cli.frotas.find((x) => x.numero === c.frota);
+      // a máquina pode já ter saído do cliente no mês (devolução/venda): confere pelo valor que ela tinha
+      const saiu = () => {
+        const m = this.listarMovimentacoes().find(
+          (x) =>
+            x.status === 'aprovada' &&
+            (x.tipo === 'devolucao' || x.tipo === 'venda') &&
+            x.frota === c.frota &&
+            x.dados.data.startsWith(c.referencia) &&
+            x.dados.valorAnterior != null &&
+            (x.clienteId === c.clienteId || x.tipo === 'venda'),
+        );
+        return m ? { valor: m.dados.valorAnterior as number, descricao: '' } : null;
+      };
+      const f = cli.frotas.find((x) => x.numero === c.frota) ?? saiu();
       if (!f) throw new NaoEncontrado(`A frota ${c.frota} não está em ${cli.nome}.`);
       db.prepare(
         `INSERT INTO conferencias (referencia, cliente_id, frota, status, valor, descricao, observacao, quando, usuario_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

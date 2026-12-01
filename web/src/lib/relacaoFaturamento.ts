@@ -21,6 +21,8 @@ import { diasNoMes } from './calendario';
 export type TipoLinha = 'mes' | 'entrou' | 'devolvida' | 'vendida';
 export type Trecho = { de: string; ate: string; dias: number; valor: number; cobrar: number };
 export type Evento = { data: string; tipo: 'troca' | 'reajuste'; texto: string };
+/** frete de uma ida/volta da máquina que aconteceu no mês (cobra no mês em que a máquina foi levada ou buscada) */
+export type FreteMes = { tipo: 'entrega' | 'retirada' | 'troca'; data: string; quem: 'cliente' | 'lucminas'; valor: number | null };
 
 export type LinhaFaturamento = {
   chave: string;
@@ -41,6 +43,9 @@ export type LinhaFaturamento = {
   trechos: Trecho[];
   eventos: Evento[];
   sugerido: number;
+  /** não é o mês cheio de um valor só (entrou/saiu no meio, troca com valor novo, reajuste) */
+  proporcional: boolean;
+  fretes: FreteMes[];
   /** sem movimentação de locação: começou antes do sistema/mês, conta desde o dia 1 */
   inicioIncerto: boolean;
   estado: EstadoFatura;
@@ -98,7 +103,7 @@ function historico(movs: Movimentacao[], frota: string, clienteId: string, ate: 
   let atual = frota;
   const ordenadas = movs.filter((m) => m.dados.data <= ate).sort((a, b) => b.dados.data.localeCompare(a.dados.data) || b.criadaEm.localeCompare(a.criadaEm));
   for (const m of ordenadas) {
-    if (m.tipo === 'locacao' && m.frota === atual && m.clienteId === clienteId) return { inicio: m.dados.data, trocas, frotas };
+    if (m.tipo === 'locacao' && m.frota === atual && m.clienteId === clienteId) return { inicio: m.dados.data, trocas, frotas, locacao: m as Movimentacao | null };
     if (m.tipo === 'troca' && m.frotaNova === atual && m.clienteId === clienteId) {
       trocas.push(m);
       atual = m.frota;
@@ -107,7 +112,7 @@ function historico(movs: Movimentacao[], frota: string, clienteId: string, ate: 
     // a máquina saiu deste cliente antes: daqui para trás é outra locação
     if ((m.tipo === 'devolucao' || m.tipo === 'venda') && m.frota === atual && m.dados.data < ate) break;
   }
-  return { inicio: null as string | null, trocas, frotas };
+  return { inicio: null as string | null, trocas, frotas, locacao: null as Movimentacao | null };
 }
 
 /** Cliente de quem a máquina saiu numa venda (a movimentação de venda guarda o comprador). */
@@ -162,6 +167,8 @@ export function montarFaturamento(
     valorFinal: number;
     hist: ReturnType<typeof historico>;
     estado: { estado: EstadoFatura; faturadoEm: string | null };
+    /** devolução/venda que encerrou a locação (para o frete de retirada) */
+    saida?: Movimentacao;
   }) => {
     const de = o.inicio && o.inicio > S ? o.inicio : S;
     if (de > o.ate) return;
@@ -182,6 +189,9 @@ export function montarFaturamento(
       })),
       ...reajs.map((r) => ({ data: r.data, tipo: 'reajuste' as const, texto: `Reajuste em ${dm(r.data)}${r.antes != null ? `: ${brl(r.antes)} → ${brl(r.depois)}` : ''}` })),
     ].sort((a, b) => a.data.localeCompare(b.data));
+    const frete = (tipo: FreteMes['tipo'], m: Movimentacao | null | undefined): FreteMes[] =>
+      m && m.dados.frete && noMes(m.dados.data) ? [{ tipo, data: m.dados.data, quem: m.dados.frete, valor: m.dados.frete === 'cliente' ? (m.dados.freteValor ?? null) : null }] : [];
+    const fretes = [...frete('entrega', o.hist.locacao), ...trocasMes.flatMap((t) => frete('troca', t)), ...frete('retirada', o.saida)];
     const frotasMes = trocasMes.length ? o.hist.frotas.slice(o.hist.frotas.length - trocasMes.length - 1) : [o.frota];
     linhas.push({
       chave: `${o.clienteId}|${frotasMes[0]}|${de}|${o.tipo}`,
@@ -198,6 +208,8 @@ export function montarFaturamento(
       trechos,
       eventos,
       sugerido: trechos.reduce((s, t) => s + t.cobrar, 0),
+      proporcional: trechos.length > 1 || dias30(de, o.ate) < 30,
+      fretes,
       inicioIncerto: !o.inicio,
       estado: o.estado.estado,
       faturadoEm: o.estado.faturadoEm,
@@ -250,6 +262,7 @@ export function montarFaturamento(
       valorFinal: m.dados.valorAnterior,
       hist,
       estado: ok ? { estado: 'faturado', faturadoEm: ok.data } : depois.length ? { estado: 'devolvido', faturadoEm: depois[0].data } : { estado: 'pendente', faturadoEm: null },
+      saida: m,
     });
   }
 
@@ -257,3 +270,9 @@ export function montarFaturamento(
 }
 
 export const ROTULO_TIPO: Record<TipoLinha, string> = { mes: 'Mês inteiro', entrou: 'Entrou', devolvida: 'Devolvida', vendida: 'Vendida' };
+
+/** "Frete entrega 17/11: cliente R$ 400,00" */
+export function textoFrete(f: FreteMes): string {
+  const rot = { entrega: 'entrega', retirada: 'retirada', troca: 'troca' }[f.tipo];
+  return `Frete ${rot} ${dm(f.data)}: ${f.quem === 'lucminas' ? 'por conta da Lucminas' : `cliente${f.valor ? ` ${brl(f.valor)}` : ' (sem valor)'}`}`;
+}

@@ -288,6 +288,11 @@ describe('operações (Júnior) e aprovação', () => {
     expect((await jr('POST', '/api/conferencia/2026-10', { clienteId: c.id, frota: '12', status: 'ok' })).json()).toMatchObject({ status: 'ok', valor: 250000, usuario: 'Júnior' });
     expect((await jr('POST', '/api/conferencia/2026-10', { clienteId: c.id, frota: '13', status: 'alterado', observacao: 'valor é 1.800' })).statusCode).toBe(200);
     expect((await jr('POST', '/api/conferencia/2026-10', { clienteId: c.id, frota: '99', status: 'ok' })).statusCode).toBe(404);
+    // devolvida no mês (já saiu do cliente) ainda é conferida, pelo valor que tinha
+    const fen = (await req('POST', '/api/clientes', { nome: 'Fenpei', para: ['f@f.com'], frotas: [{ numero: '20', valor: 300000, descricao: '' }] })).json();
+    expect((await req('POST', '/api/movimentacoes', { tipo: 'devolucao', frota: '20', data: '2026-10-10' })).statusCode).toBeLessThan(300);
+    expect((await jr('POST', '/api/conferencia/2026-10', { clienteId: fen.id, frota: '20', status: 'ok' })).json()).toMatchObject({ status: 'ok', valor: 300000 });
+    await jr('POST', '/api/conferencia/2026-10/desmarcar', { clienteId: fen.id, frota: '20' });
     expect((await jr('GET', '/api/conferencia/2026-13')).statusCode).toBe(400);
     expect((await jr('GET', '/api/conferencia/2026-10')).json()).toHaveLength(2);
     expect((await jr('GET', '/api/conferencia/2026-11')).json()).toHaveLength(0);
@@ -298,6 +303,8 @@ describe('operações (Júnior) e aprovação', () => {
     const log = (await req('GET', '/api/registro')).json();
     expect(log.filter((l: { area: string }) => l.area === 'conferencia').map((l: { acao: string }) => l.acao)).toEqual([
       'desmarcou a conferência da FT12 (10/2026)',
+      'desmarcou a conferência da FT20 (10/2026)',
+      expect.stringMatching(/^conferiu FT20 \(R\$\s3\.000,00\) como correta em 10\/2026$/),
       'apontou correção na FT13 na conferência de 10/2026: valor é 1.800',
       expect.stringMatching(/^conferiu FT12 \(R\$\s2\.500,00\) como correta em 10\/2026$/),
     ]);

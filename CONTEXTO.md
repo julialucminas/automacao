@@ -365,3 +365,9 @@ A fatura é por cliente, mas a máquina que começou no cliente (`frota.inicio`)
 - Situação: locação no cliente = situacaoDaLocacao do mês; devolvida/vendida = "A faturar" até sair fatura do cliente com data ≥ devolução (envio ou lançada; busca até 2 meses depois).
 - Correção do valor pela Angelise: tabela `faturamento_ajustes` (migração 35), `GET/PUT /api/faturamento-ajustes` (envio 1/2); valor null e sem obs = volta à sugestão. Chave da linha: `cliente|primeira frota|início no mês|tipo`.
 - Etapa 2 (combinar com a Angelise): tirar as colunas de faturamento da Relação das locações.
+
+## Conferência de frotas pela lista do mês + frete (01/dez)
+- Conferência de frotas agora usa `montarFaturamento` (mesma lista do Faturamento do mês): uma linha por locação do mês, então a máquina que passou por mais de um cliente aparece em cada um, com período, "proporcional" (valor sugerido + mensal) e frete.
+- `LinhaFaturamento` ganhou `proporcional` e `fretes` (entrega = locação no mês, retirada = devolução/venda no mês, troca no mês; frete de cliente com valor). Componente `FretesDoMes`; Faturamento do mês mostra "+ frete" na linha e no total do cliente.
+- Servidor: `marcarConferencia` aceita máquina que já saiu do cliente se houve devolução/venda aprovada no mês (usa o valor que ela tinha). Na correção de máquina que já saiu, só anota (não há cadastro para mudar).
+- Troca de cliente no mesmo dia: hoje os dois cobram aquele dia (A até o dia da devolução, B desde o dia da locação).

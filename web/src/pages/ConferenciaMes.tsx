@@ -4,13 +4,27 @@ import { useEstado } from '../state';
 import { janelaConferencia } from '../lib/calendario';
 import { api } from '../api';
 import type { Cliente, Conferencia, Frota } from '../types';
+import { montarFaturamento, ROTULO_TIPO, type LinhaFaturamento } from '../lib/relacaoFaturamento';
+import { dataCurta } from '../lib/calendario';
+import { FretesDoMes } from '../components/FretesDoMes';
 import { formatarReais, lerReais, reaisParaCampo } from '../lib/dinheiro';
 import { referenciaAtual, referenciaTitulo, dataHora } from '../lib/email';
 import { chaveEmpresa } from '../lib/normalizar';
 import { Chip } from '../components/ui';
 import { IcBusca, IcCheck } from '../components/Icones';
 
-type Linha = { cliente: Cliente; frota: Frota; marca: Conferencia | null; situacao: 'pendente' | 'ok' | 'alterado' | 'mudou' };
+/**
+ * Uma linha por locação do mês (mesma lista do Faturamento do mês): a máquina que passou por dois clientes
+ * aparece nos dois, com período, proporcional e frete. `frota` é o cadastro de hoje no cliente (null se já saiu).
+ */
+type Linha = {
+  cliente: Cliente;
+  frota: Frota | null;
+  numero: string;
+  l: LinhaFaturamento;
+  marca: Conferencia | null;
+  situacao: 'pendente' | 'ok' | 'alterado' | 'mudou';
+};
 type Filtro = 'pendente' | 'ok' | 'alterado' | 'todas';
 
 const comparaNumero = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
@@ -23,7 +37,7 @@ function mudarMes(ref: string, delta: number) {
 }
 
 export function ConferenciaMes() {
-  const { clientes, propostas, pode, proporCliente, salvarCliente, avisar, config, usuario } = useEstado();
+  const { clientes, propostas, pode, proporCliente, salvarCliente, avisar, config, usuario, movimentacoes, envios } = useEstado();
   const ehFinanceiro = pode('clientes', 2);
   // só abre no fim do mês (dia X até o dia Y do mês seguinte); o administrador entra sempre
   const janela = janelaConferencia(config);
@@ -53,25 +67,26 @@ export function ConferenciaMes() {
 
   const linhas: Linha[] = useMemo(() => {
     const porChave = new Map((marcas ?? []).map((m) => [chave(m.clienteId, m.frota), m]));
-    return clientes
-      .filter((c) => c.ativo)
-      .flatMap((c) =>
-        c.frotas.map((f) => {
-          const marca = porChave.get(chave(c.id, f.numero)) ?? null;
-          // conferida como certa, mas o valor/descrição mudou depois: precisa olhar de novo
-          const situacao: Linha['situacao'] = !marca ? 'pendente' : marca.status === 'alterado' ? 'alterado' : marca.valor !== f.valor ? 'mudou' : 'ok';
-          return { cliente: c, frota: f, marca, situacao };
-        }),
-      )
-      .sort((a, b) => comparaNumero(a.frota.numero, b.frota.numero) || a.cliente.nome.localeCompare(b.cliente.nome));
-  }, [clientes, marcas]);
+    const porId = new Map(clientes.map((c) => [c.id, c]));
+    return montarFaturamento(ref, clientes, movimentacoes, envios, [])
+      .filter((l) => porId.has(l.clienteId) && (porId.get(l.clienteId)!.ativo || l.tipo === 'devolvida' || l.tipo === 'vendida'))
+      .map((l) => {
+        const cliente = porId.get(l.clienteId)!;
+        const frota = l.tipo === 'mes' || l.tipo === 'entrou' ? (cliente.frotas.find((f) => f.numero === l.frota) ?? null) : null;
+        const marca = porChave.get(chave(l.clienteId, l.frota)) ?? null;
+        // conferida como certa, mas o valor mudou depois: precisa olhar de novo
+        const situacao: Linha['situacao'] = !marca ? 'pendente' : marca.status === 'alterado' ? 'alterado' : marca.valor !== l.valorMensal ? 'mudou' : 'ok';
+        return { cliente, frota, numero: l.frota, l, marca, situacao };
+      })
+      .sort((a, b) => comparaNumero(a.numero, b.numero) || a.l.de.localeCompare(b.l.de) || a.cliente.nome.localeCompare(b.cliente.nome));
+  }, [clientes, marcas, movimentacoes, envios, ref]);
 
   const conta = (s: Linha['situacao'][]) => linhas.filter((l) => s.includes(l.situacao)).length;
   const conferidas = conta(['ok', 'alterado']);
   const total = linhas.length;
   const q = chaveEmpresa(busca);
   const visiveis = linhas.filter((l) => {
-    if (q && !chaveEmpresa(`${l.frota.numero} ${l.cliente.nome} ${l.frota.descricao}`).includes(q)) return false;
+    if (q && !chaveEmpresa(`${l.l.frotas.join(' ')} ${l.cliente.nome} ${l.frota?.descricao ?? ''}`).includes(q)) return false;
     if (filtro === 'pendente') return l.situacao === 'pendente' || l.situacao === 'mudou';
     if (filtro === 'ok') return l.situacao === 'ok';
     if (filtro === 'alterado') return l.situacao === 'alterado';
@@ -79,10 +94,10 @@ export function ConferenciaMes() {
   });
 
   const marcarOk = async (l: Linha) => {
-    const k = chave(l.cliente.id, l.frota.numero);
+    const k = chave(l.cliente.id, l.numero);
     setOcupado(k);
     try {
-      await api.marcarConferencia(ref, { clienteId: l.cliente.id, frota: l.frota.numero, status: 'ok' });
+      await api.marcarConferencia(ref, { clienteId: l.cliente.id, frota: l.numero, status: 'ok' });
       await carregar();
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'Não foi possível marcar.', 'bad');
@@ -91,10 +106,10 @@ export function ConferenciaMes() {
     }
   };
   const desfazer = async (l: Linha) => {
-    const k = chave(l.cliente.id, l.frota.numero);
+    const k = chave(l.cliente.id, l.numero);
     setOcupado(k);
     try {
-      await api.desmarcarConferencia(ref, l.cliente.id, l.frota.numero);
+      await api.desmarcarConferencia(ref, l.cliente.id, l.numero);
       await carregar();
     } finally {
       setOcupado(null);
@@ -102,28 +117,30 @@ export function ConferenciaMes() {
   };
 
   const enviarCorrecao = async (l: Linha, novoValor: number, novaDescricao: string, observacao: string) => {
-    const mudouValor = novoValor !== l.frota.valor;
-    const mudouDesc = novaDescricao !== l.frota.descricao;
+    const f = l.frota;
+    // máquina que já saiu do cliente: não há cadastro para corrigir, só anota o que está errado
+    const mudouValor = !!f && novoValor !== f.valor;
+    const mudouDesc = !!f && novaDescricao !== f.descricao;
     const partes = [
-      mudouValor ? `valor ${formatarReais(l.frota.valor)} → ${formatarReais(novoValor)}` : '',
-      mudouDesc ? `descrição "${l.frota.descricao || '—'}" → "${novaDescricao || '—'}"` : '',
+      mudouValor && f ? `valor ${formatarReais(f.valor)} → ${formatarReais(novoValor)}` : '',
+      mudouDesc && f ? `descrição "${f.descricao || '—'}" → "${novaDescricao || '—'}"` : '',
       observacao,
     ].filter(Boolean);
-    if (!partes.length) throw new Error('Mude o valor ou a descrição, ou escreva o que está errado.');
-    if (mudouValor || mudouDesc) {
-      const input = { ...l.cliente, frotas: l.cliente.frotas.map((f) => (f.numero === l.frota.numero ? { ...f, valor: novoValor, descricao: novaDescricao } : f)) };
+    if (!partes.length) throw new Error(f ? 'Mude o valor ou a descrição, ou escreva o que está errado.' : 'Escreva o que está errado.');
+    if (f && (mudouValor || mudouDesc)) {
+      const input = { ...l.cliente, frotas: l.cliente.frotas.map((x) => (x.numero === f.numero ? { ...x, valor: novoValor, descricao: novaDescricao } : x)) };
       if (ehFinanceiro) await salvarCliente(input);
       else await proporCliente(input);
     }
-    await api.marcarConferencia(ref, { clienteId: l.cliente.id, frota: l.frota.numero, status: 'alterado', observacao: partes.join('; ') });
+    await api.marcarConferencia(ref, { clienteId: l.cliente.id, frota: l.numero, status: 'alterado', observacao: partes.join('; ') });
     await carregar();
     setEditando(null);
     avisar(
       mudouValor || mudouDesc
         ? ehFinanceiro
-          ? `FT${l.frota.numero} corrigida no cadastro.`
-          : `Correção da FT${l.frota.numero} enviada para o financeiro aprovar.`
-        : `Problema na FT${l.frota.numero} anotado.`,
+          ? `FT${l.numero} corrigida no cadastro.`
+          : `Correção da FT${l.numero} enviada para o financeiro aprovar.`
+        : `Problema na FT${l.numero} anotado.`,
     );
   };
 
@@ -219,17 +236,34 @@ export function ConferenciaMes() {
       {marcas !== null && visiveis.length > 0 && (
         <ul className="overflow-hidden rounded-xl border border-line bg-white">
           {visiveis.map((l) => {
-            const k = chave(l.cliente.id, l.frota.numero);
+            const k = l.l.chave;
             return (
               <li key={k} className={`border-b border-line-soft last:border-b-0 ${l.situacao === 'ok' ? 'bg-ok-soft/40' : ''}`}>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-                  <span className="w-[64px] text-[17px] font-bold">FT{l.frota.numero}</span>
-                  <span className="min-w-[180px] flex-1">
-                    <span className="block font-semibold">{l.cliente.nome}</span>
-                    <span className="block text-xs text-ink-3">{l.frota.descricao || 'sem descrição'}</span>
+                  <span className="w-[64px] text-[17px] font-bold">{l.l.frotas.map((n) => `FT${n}`).join(' → ')}</span>
+                  <span className="flex min-w-[220px] flex-1 flex-col">
+                    <span className="font-semibold">{l.cliente.nome}</span>
+                    {l.frota && <span className="text-xs text-ink-3">{l.frota.descricao || 'sem descrição'}</span>}
+                    <span className={`text-xs ${l.l.tipo === 'mes' ? 'text-ink-3' : 'font-semibold text-warn-strong'}`}>
+                      {l.l.tipo === 'mes'
+                        ? `Mês inteiro (${dataCurta(l.l.de)} → ${dataCurta(l.l.ate)})`
+                        : `${ROTULO_TIPO[l.l.tipo]} em ${dataCurta(l.l.tipo === 'entrou' ? l.l.de : l.l.ate)} · cobra ${dataCurta(l.l.de)} → ${dataCurta(l.l.ate)} (${l.l.dias} de 30 dias)`}
+                    </span>
+                    {l.l.eventos.map((e) => (
+                      <span key={e.data + e.tipo} className="text-xs text-ink-2">
+                        {e.tipo === 'troca' ? '⇄ ' : '↑ '}
+                        {e.texto}
+                      </span>
+                    ))}
+                    <FretesDoMes fretes={l.l.fretes} />
                   </span>
-                  <span className={`w-[120px] text-right text-[15px] font-bold ${l.frota.valor ? '' : 'text-bad'}`}>
-                    {l.frota.valor ? formatarReais(l.frota.valor) : 'sem valor'}
+                  <span className="flex w-[150px] flex-col items-end">
+                    <span className={`text-[15px] font-bold ${l.l.valorMensal ? '' : 'text-bad'}`}>{l.l.valorMensal ? formatarReais(l.l.proporcional ? l.l.sugerido : l.l.valorMensal) : 'sem valor'}</span>
+                    {l.l.proporcional && l.l.valorMensal > 0 && (
+                      <span className="text-right text-[11.5px] text-ink-3">
+                        <b className="text-warn-strong">proporcional</b> · mensal {formatarReais(l.l.valorMensal)}
+                      </span>
+                    )}
                   </span>
                   <span className="flex min-w-[250px] flex-wrap items-center justify-end gap-2">
                     {l.situacao === 'ok' && (
@@ -266,7 +300,7 @@ export function ConferenciaMes() {
                           className="btn btn-sm bg-ok text-white hover:opacity-90"
                           disabled={ocupado === k}
                           onClick={() => marcarOk(l)}
-                          aria-label={`FT${l.frota.numero} de ${l.cliente.nome} está correta`}
+                          aria-label={`FT${l.numero} de ${l.cliente.nome} está correta`}
                         >
                           <IcCheck tamanho={14} /> Correto
                         </button>
@@ -301,12 +335,13 @@ function Correcao({
   enviar: (l: Linha, valor: number, descricao: string, obs: string) => Promise<void>;
   ehFinanceiro: boolean;
 }) {
-  const [valor, setValor] = useState(linha.frota.valor ? reaisParaCampo(linha.frota.valor) : '');
-  const [descricao, setDescricao] = useState(linha.frota.descricao);
+  const f = linha.frota;
+  const [valor, setValor] = useState(f?.valor ? reaisParaCampo(f.valor) : '');
+  const [descricao, setDescricao] = useState(f?.descricao ?? '');
   const [obs, setObs] = useState('');
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState(false);
-  const id = `${linha.cliente.id}-${linha.frota.numero}`;
+  const id = `${linha.cliente.id}-${linha.numero}`;
 
   const ok = async () => {
     const v = valor.trim() ? lerReais(valor) : 0;
@@ -323,6 +358,7 @@ function Correcao({
 
   return (
     <div className="mx-4 mb-3 flex flex-col gap-3 rounded-xl border border-brand bg-brand-soft/40 p-3.5">
+      {f ? (
       <div className="grid gap-3 sm:grid-cols-[140px_1fr]">
         <div className="flex flex-col gap-1">
           <label htmlFor={`cv-${id}`} className="text-xs font-semibold">
@@ -337,6 +373,11 @@ function Correcao({
           <input id={`cd-${id}`} className="input bg-white" value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex.: Empilhadeira 2,5t a gás" />
         </div>
       </div>
+      ) : (
+        <p className="text-[13px] text-ink-2">
+          A FT{linha.numero} já saiu de {linha.cliente.nome} ({ROTULO_TIPO[linha.l.tipo].toLowerCase()} em {dataCurta(linha.l.ate)}). Escreva o que está errado: o financeiro confere o valor proporcional no Faturamento do mês.
+        </p>
+      )}
       <div className="flex flex-col gap-1">
         <label htmlFor={`co-${id}`} className="text-xs font-semibold">
           O que está errado? <span className="font-normal text-ink-3">(opcional)</span>

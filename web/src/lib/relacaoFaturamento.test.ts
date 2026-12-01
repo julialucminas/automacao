@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dias30, montarFaturamento } from './relacaoFaturamento';
+import { dias30, montarFaturamento, textoFrete } from './relacaoFaturamento';
 import type { Cliente, Envio, Faturamento, Movimentacao, TipoMov, DadosMov } from '../types';
 
 const cli = (id: string, frotas: Cliente['frotas'] = []) =>
@@ -89,5 +89,30 @@ describe('relação de faturamento', () => {
       ['devolvida', '2026-11-01', '2026-11-04', Math.round((100000 * 4) / 30)],
       ['entrou', '2026-11-20', '2026-11-30', Math.round((120000 * 11) / 30)],
     ]);
+  });
+
+  it('mesma máquina em três clientes no mês: três cobranças, cada uma com o seu valor, período e frete', () => {
+    const movs = [
+      mov('locacao', '50', 'a', '2026-06-01', { valor: 300000 }),
+      mov('devolucao', '50', 'a', '2026-11-10', { valorAnterior: 300000, frete: 'cliente', freteValor: 40000 }),
+      mov('locacao', '50', 'b', '2026-11-15', { valor: 330000, frete: 'lucminas' }),
+      mov('devolucao', '50', 'b', '2026-11-22', { valorAnterior: 330000 }),
+      mov('locacao', '50', 'c', '2026-11-25', { valor: 360000, frete: 'cliente', freteValor: 50000 }),
+    ];
+    const cs = [cli('a'), cli('b'), cli('c', [{ numero: '50', valor: 360000, descricao: '', inicio: '2026-11-25' }])];
+    const l = montarFaturamento('2026-11', cs, movs, [envio('a', '2026-11-05'), envio('b', '2026-11-05')], []);
+    expect(l.map((x) => [x.clienteId, x.tipo, x.de, x.ate, x.dias, x.sugerido, x.proporcional, x.estado])).toEqual([
+      ['a', 'devolvida', '2026-11-01', '2026-11-10', 10, 100000, true, 'pendente'],
+      ['b', 'devolvida', '2026-11-15', '2026-11-22', 8, 88000, true, 'pendente'],
+      ['c', 'entrou', '2026-11-25', '2026-11-30', 6, 72000, true, 'pendente'],
+    ]);
+    expect(l.map((x) => x.fretes.map(textoFrete))).toEqual([
+      ['Frete retirada 10/11: cliente R$\u00a0400,00'],
+      ['Frete entrega 15/11: por conta da Lucminas'],
+      ['Frete entrega 25/11: cliente R$\u00a0500,00'],
+    ]);
+    // frete de entrega de meses anteriores não volta a aparecer
+    const dez = montarFaturamento('2026-12', cs, movs, [], []);
+    expect(dez.map((x) => [x.clienteId, x.tipo, x.proporcional, x.fretes.length])).toEqual([['c', 'mes', false, 0]]);
   });
 });

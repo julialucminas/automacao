@@ -12,6 +12,7 @@ import { somarMeses } from '../lib/movimentacao';
 import { liberacaoFaturar } from '../lib/etiquetas';
 import { LancarFatura } from '../components/LancarFatura';
 import { SeloPodeFaturar } from '../components/AvisoDevolucao';
+import { FretesDoMes } from '../components/FretesDoMes';
 import { Chip, type Tom } from '../components/ui';
 
 type Filtro = 'todas' | EstadoFatura | 'movimento' | 'podeFaturar' | 'esporadico';
@@ -179,6 +180,7 @@ export function Faturamento() {
             const s = sit.get(cid);
             const pend = ls.filter((l) => l.estado === 'pendente');
             const totalPend = pend.reduce((t, l) => t + cobrar(l), 0);
+            const fretePend = pend.reduce((t, l) => t + l.fretes.reduce((x, f) => x + (f.quem === 'cliente' ? (f.valor ?? 0) : 0), 0), 0);
             return (
               <section key={cid} aria-label={ls[0].clienteNome} className="card overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-[#F8F7F3] px-4 py-2.5">
@@ -192,6 +194,7 @@ export function Faturamento() {
                     {pend.length > 0 && (
                       <span className="text-[13px]">
                         A faturar: <b>{formatarReais(totalPend)}</b>
+                        {fretePend > 0 && <> + frete <b>{formatarReais(fretePend)}</b></>}
                       </span>
                     )}
                     <button type="button" className="btn-secondary btn-sm" onClick={() => setLancando({ clienteId: cid })}>
@@ -253,7 +256,8 @@ function Linha({
   salvar: (valor: number | null, obs: string) => void;
 }) {
   const valor = ajuste?.valor ?? l.sugerido;
-  const proporcional = l.trechos.length > 1 || l.dias < 30;
+  const proporcional = l.proporcional;
+  const freteCliente = l.fretes.reduce((t, f) => t + (f.quem === 'cliente' ? (f.valor ?? 0) : 0), 0);
   return (
     <div className="border-b border-line-soft last:border-0">
       <div className="grid grid-cols-[150px_minmax(200px,1.6fr)_150px_110px_150px_120px] items-start gap-3 px-4 py-2.5 text-[13.5px]">
@@ -277,6 +281,7 @@ function Linha({
               {e.texto}
             </span>
           ))}
+          <FretesDoMes fretes={l.fretes} />
         </div>
         <div className="text-[13px]">
           {dataCurta(l.de)} → {dataCurta(l.ate)}
@@ -292,6 +297,7 @@ function Linha({
           ) : (
             proporcional && <span className="text-[11.5px] text-ink-3">sugestão proporcional</span>
           )}
+          {freteCliente > 0 && <span className="text-[11.5px] font-semibold text-ink-2">+ frete {formatarReais(freteCliente)}</span>}
           {ajuste?.obs && <span className="max-w-[150px] truncate text-right text-[11.5px] text-ink-2" title={ajuste.obs}>{ajuste.obs}</span>}
         </div>
         <div className="flex flex-col items-start gap-0.5">
