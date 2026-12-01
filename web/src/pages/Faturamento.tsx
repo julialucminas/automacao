@@ -13,6 +13,7 @@ import { liberacaoFaturar } from '../lib/etiquetas';
 import { LancarFatura } from '../components/LancarFatura';
 import { SeloPodeFaturar } from '../components/AvisoDevolucao';
 import { FretesDoMes } from '../components/FretesDoMes';
+import { gerarExcelFaturamento } from '../lib/exportarFaturamento';
 import { Chip, type Tom } from '../components/ui';
 
 type Filtro = 'todas' | EstadoFatura | 'movimento' | 'podeFaturar' | 'esporadico';
@@ -88,6 +89,19 @@ export function Faturamento() {
   const liberadas = linhas.filter((l) => passa(l, 'podeFaturar')).length;
   const esporadicas = linhas.filter((l) => l.modalidade === 'esporadico').length;
 
+  const [exportando, setExportando] = useState(false);
+  const exportar = async () => {
+    setExportando(true);
+    try {
+      const conferencia = await api.listarConferencia(mes).catch(() => null);
+      await gerarExcelFaturamento({ mes, hoje: new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10), linhas, clientes, ajustes, conferencia, fichas });
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'Não foi possível gerar a planilha.', 'bad');
+    } finally {
+      setExportando(false);
+    }
+  };
+
   const salvarAjuste = async (l: LinhaFaturamento, valor: number | null, obs: string) => {
     try {
       const { ajuste } = await api.salvarAjusteFaturamento(mes, l.chave, valor, obs);
@@ -131,6 +145,9 @@ export function Faturamento() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          <button type="button" className="btn-primary btn-sm" disabled={exportando || !linhas.length} onClick={() => void exportar()} title="Planilha com avisos, por cliente e por máquina, para quem emite as faturas">
+            {exportando ? 'Gerando…' : '⬇ Exportar Excel'}
+          </button>
           <button type="button" className="btn-secondary btn-sm mr-2" onClick={() => setLancando({})}>
             + Lançar fatura emitida
           </button>

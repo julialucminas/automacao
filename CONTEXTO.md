@@ -372,3 +372,8 @@ A fatura é por cliente, mas a máquina que começou no cliente (`frota.inicio`)
 - Servidor: `marcarConferencia` aceita máquina que já saiu do cliente se houve devolução/venda aprovada no mês (usa o valor que ela tinha). Na correção de máquina que já saiu, só anota (não há cadastro para mudar).
 - Troca de cliente no mesmo dia: hoje os dois cobram aquele dia (A até o dia da devolução, B desde o dia da locação).
 - Mês que já passou fica estável: devolução/venda/troca/reajuste registrados DEPOIS do mês não tiram a máquina nem mudam o valor daquele mês (`noFimDoMes` e o passo 1b em relacaoFaturamento.ts). `marcarConferencia` aceita máquina que saiu no mês ou depois dele. As marcas da conferência (tabela `conferencias`) não foram alteradas.
+
+## Excel do faturamento (01/dez)
+- `web/src/lib/exportarFaturamento.ts` (testado): planilha para quem emite as faturas, a partir das linhas do mês + correções do financeiro + marcas da conferência + "pode faturar".
+- Abas: Resumo (totais, prontos/conferir/resolver, como usar, como calcula) · Avisos (🔴 resolver antes / 🟡 conferir / 🔵 para saber, com "o que fazer" e coluna ✓ Resolvido) · Por cliente (ordem: quem tem 🔴 primeiro; total locações + frete; coluna "✓ Emitida (nº da fatura)") · Por máquina (período, dias/30, mensal, sugestão, a cobrar, proporcional, frete, conferência, fatura, avisos).
+- Botões: "⬇ Exportar Excel" no Faturamento do mês e "⬇ Excel para o financeiro" na Conferência de frotas (mesma planilha; correções do financeiro entram se o usuário puder lê-las).

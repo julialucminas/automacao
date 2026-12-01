@@ -7,6 +7,7 @@ import type { Cliente, Conferencia, Frota } from '../types';
 import { montarFaturamento, ROTULO_TIPO, type LinhaFaturamento } from '../lib/relacaoFaturamento';
 import { dataCurta } from '../lib/calendario';
 import { FretesDoMes } from '../components/FretesDoMes';
+import { gerarExcelFaturamento } from '../lib/exportarFaturamento';
 import { formatarReais, lerReais, reaisParaCampo } from '../lib/dinheiro';
 import { referenciaAtual, referenciaTitulo, dataHora } from '../lib/email';
 import { chaveEmpresa } from '../lib/normalizar';
@@ -144,6 +145,27 @@ export function ConferenciaMes() {
     );
   };
 
+  const [exportando, setExportando] = useState(false);
+  const exportar = async () => {
+    setExportando(true);
+    try {
+      const [ajs, eqs] = await Promise.all([api.listarAjustesFaturamento(ref).catch(() => []), api.listarEquipamentos().catch(() => [])]);
+      await gerarExcelFaturamento({
+        mes: ref,
+        hoje: new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10),
+        linhas: linhas.map((x) => x.l),
+        clientes,
+        ajustes: new Map(ajs.map((a) => [a.chave, a])),
+        conferencia: marcas,
+        fichas: new Map(eqs.map((e) => [e.frota, e])),
+      });
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'Não foi possível gerar a planilha.', 'bad');
+    } finally {
+      setExportando(false);
+    }
+  };
+
   const FILTROS: { id: Filtro; rotulo: string; n: number }[] = [
     { id: 'pendente', rotulo: 'A conferir', n: conta(['pendente', 'mudou']) },
     { id: 'ok', rotulo: 'Corretas', n: conta(['ok']) },
@@ -173,6 +195,10 @@ export function ConferenciaMes() {
             {!confere && pode('conferencia', 2) && ref !== janela.referencia && ' Este mês é só para consulta.'}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn-secondary" disabled={exportando || marcas === null} onClick={() => void exportar()} title="Planilha para o financeiro emitir as faturas: avisos, por cliente e por máquina">
+          {exportando ? 'Gerando…' : '⬇ Excel para o financeiro'}
+        </button>
         <div className="flex items-center gap-1 rounded-xl border border-line bg-white p-1">
           <button type="button" className="btn btn-sm h-10 w-10 justify-center" aria-label="Mês anterior" onClick={() => setRef(mudarMes(ref, -1))}>
             ‹
@@ -181,6 +207,7 @@ export function ConferenciaMes() {
           <button type="button" className="btn btn-sm h-10 w-10 justify-center" aria-label="Próximo mês" onClick={() => setRef(mudarMes(ref, 1))}>
             ›
           </button>
+        </div>
         </div>
       </div>
 
