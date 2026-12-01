@@ -115,4 +115,36 @@ describe('relação de faturamento', () => {
     const dez = montarFaturamento('2026-12', cs, movs, [], []);
     expect(dez.map((x) => [x.clienteId, x.tipo, x.proporcional, x.fretes.length])).toEqual([['c', 'mes', false, 0]]);
   });
+
+  it('mês que já passou: devolução, troca e reajuste feitos depois não mudam nem somem com o mês', () => {
+    const movs = [
+      mov('locacao', '50', 'a', '2026-06-01', { valor: 300000 }),
+      mov('devolucao', '50', 'a', '2026-12-02', { valorAnterior: 300000 }),
+      mov('locacao', '12', 'b', '2026-05-01', { valor: 200000 }),
+      mov('troca', '12', 'b', '2026-12-03', { valor: 250000, valorAnterior: 200000 }, '33'),
+      mov('reajuste', '40', 'c', '2026-12-01', { itens: [{ frota: '40', antes: 100000, novo: 110000 }] }),
+      mov('locacao', '60', 'c', '2026-12-04', { valor: 90000 }),
+    ];
+    const cs = [
+      cli('a'),
+      cli('b', [{ numero: '33', valor: 250000, descricao: '', inicio: '2026-05-01' }]),
+      cli('c', [
+        { numero: '40', valor: 110000, descricao: '', inicio: '2025-01-01' },
+        { numero: '60', valor: 90000, descricao: '', inicio: '2026-12-04' },
+      ]),
+    ];
+    const nov = montarFaturamento('2026-11', cs, movs, [], []);
+    expect(nov.map((x) => [x.clienteId, x.frota, x.tipo, x.valorMensal, x.sugerido])).toEqual([
+      ['a', '50', 'mes', 300000, 300000],
+      ['b', '12', 'mes', 200000, 200000],
+      ['c', '40', 'mes', 100000, 100000],
+    ]);
+    const dez = montarFaturamento('2026-12', cs, movs, [], []);
+    expect(dez.map((x) => [x.clienteId, x.frotas.join('>'), x.tipo, x.dias])).toEqual([
+      ['a', '50', 'devolvida', 2],
+      ['b', '12>33', 'mes', 30],
+      ['c', '40', 'mes', 30],
+      ['c', '60', 'entrou', 27],
+    ]);
+  });
 });

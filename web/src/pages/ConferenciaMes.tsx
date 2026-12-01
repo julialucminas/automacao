@@ -75,7 +75,7 @@ export function ConferenciaMes() {
         const frota = l.tipo === 'mes' || l.tipo === 'entrou' ? (cliente.frotas.find((f) => f.numero === l.frota) ?? null) : null;
         const marca = porChave.get(chave(l.clienteId, l.frota)) ?? null;
         // conferida como certa, mas o valor mudou depois: precisa olhar de novo
-        const situacao: Linha['situacao'] = !marca ? 'pendente' : marca.status === 'alterado' ? 'alterado' : marca.valor !== l.valorMensal ? 'mudou' : 'ok';
+        const situacao: Linha['situacao'] = !marca ? 'pendente' : marca.status === 'alterado' ? 'alterado' : marca.valor !== l.valorMensal && marca.valor !== frota?.valor ? 'mudou' : 'ok';
         return { cliente, frota, numero: l.frota, l, marca, situacao };
       })
       .sort((a, b) => comparaNumero(a.numero, b.numero) || a.l.de.localeCompare(b.l.de) || a.cliente.nome.localeCompare(b.cliente.nome));

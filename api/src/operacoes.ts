@@ -618,17 +618,19 @@ export function operacoes(db: Banco, repo: Repositorio, fichas?: Fichas) {
 
     marcarConferencia(c: { referencia: string; clienteId: string; frota: string; status: Conferencia['status']; observacao: string }, usuarioId: number) {
       const cli = repo.buscarCliente(c.clienteId);
-      // a máquina pode já ter saído do cliente no mês (devolução/venda): confere pelo valor que ela tinha
+      // a máquina pode já ter saído do cliente no mês ou depois dele (devolução/venda/troca): confere pelo valor que ela tinha
       const saiu = () => {
-        const m = this.listarMovimentacoes().find(
-          (x) =>
-            x.status === 'aprovada' &&
-            (x.tipo === 'devolucao' || x.tipo === 'venda') &&
-            x.frota === c.frota &&
-            x.dados.data.startsWith(c.referencia) &&
-            x.dados.valorAnterior != null &&
-            (x.clienteId === c.clienteId || x.tipo === 'venda'),
-        );
+        const m = this.listarMovimentacoes()
+          .filter(
+            (x) =>
+              x.status === 'aprovada' &&
+              (x.tipo === 'devolucao' || x.tipo === 'venda' || x.tipo === 'troca') &&
+              x.frota === c.frota &&
+              x.dados.data >= `${c.referencia}-01` &&
+              x.dados.valorAnterior != null &&
+              (x.clienteId === c.clienteId || x.tipo === 'venda'),
+          )
+          .sort((a, b) => a.dados.data.localeCompare(b.dados.data))[0];
         return m ? { valor: m.dados.valorAnterior as number, descricao: '' } : null;
       };
       const f = cli.frotas.find((x) => x.numero === c.frota) ?? saiu();

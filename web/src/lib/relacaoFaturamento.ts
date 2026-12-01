@@ -216,27 +216,87 @@ export function montarFaturamento(
     });
   };
 
+  /**
+   * Como a locação estava no fim do mês, olhando um mês que já passou: o que mudou DEPOIS do mês
+   * (troca, reajuste) não vale para ele. Volta a máquina e o valor para como eram no último dia.
+   */
+  const noFimDoMes = (clienteId: string, frota: string, valorAgora: number) => {
+    let numero = frota;
+    let valor = valorAgora;
+    const trocaDepois = movs
+      .filter((m) => m.tipo === 'troca' && m.clienteId === clienteId && m.dados.data > E)
+      .sort((x, y) => x.dados.data.localeCompare(y.dados.data));
+    // segue a cadeia de trocas de trás para frente até a máquina que estava no fim do mês
+    for (const t of [...trocaDepois].reverse()) {
+      if (t.frotaNova === numero) {
+        numero = t.frota;
+        if (t.dados.valorAnterior != null) valor = t.dados.valorAnterior;
+      }
+    }
+    const reajusteDepois = movs
+      .filter((m) => m.tipo === 'reajuste' && m.clienteId === clienteId && m.dados.data > E)
+      .flatMap((m) => (m.dados.itens ?? []).filter((i) => i.frota === numero && i.antes != null).map((i) => ({ data: m.dados.data, antes: i.antes as number })))
+      .sort((x, y) => x.data.localeCompare(y.data));
+    if (reajusteDepois.length && !trocaDepois.some((t) => t.frota === numero)) valor = reajusteDepois[0].antes;
+    return { numero, valor };
+  };
+
   // 1) locações que seguem no cliente
   for (const c of clientes) {
     for (const f of c.frotas) {
       if (f.inicio && f.inicio > E) continue;
-      const hist = historico(movs, f.numero, c.id, E);
+      const fim = noFimDoMes(c.id, f.numero, f.valor);
+      const hist = historico(movs, fim.numero, c.id, E);
       const inicio = f.inicio ?? hist.inicio;
       const s = situacaoDaLocacao(sit.get(c.id), f.inicio) as SituacaoFatura | undefined;
       montar({
         c,
         clienteId: c.id,
         clienteNome: c.nome,
-        frota: f.numero,
+        frota: fim.numero,
         tipo: inicio && inicio > S ? 'entrou' : 'mes',
         modalidade: f.modalidade,
         inicio,
         ate: E,
-        valorFinal: f.valor,
+        valorFinal: fim.valor,
         hist,
         estado: { estado: s?.estado ?? 'pendente', faturadoEm: s?.estado === 'pendente' ? null : (s?.quando ?? null) },
       });
     }
+  }
+
+  // 1b) mês que já passou: máquinas que estavam no cliente no fim do mês e saíram depois
+  //     (devolução registrada no começo do mês seguinte não pode sumir com a locação do mês)
+  for (const m of movs) {
+    if ((m.tipo !== 'devolucao' && m.tipo !== 'venda') || m.dados.data <= E || m.dados.valorAnterior == null) continue;
+    const clienteId = m.tipo === 'venda' ? clienteDaVenda(movs, m) : m.clienteId;
+    if (!clienteId) continue;
+    const c = porId.get(clienteId);
+    const completo = historico(movs, m.frota, clienteId, m.dados.data);
+    if (completo.inicio && completo.inicio > E) continue; // essa locação começou depois do mês
+    const fim = noFimDoMes(clienteId, m.frota, m.dados.valorAnterior);
+    // já está na lista (a máquina voltou para o mesmo cliente)? então não repete
+    if (linhas.some((l) => l.clienteId === clienteId && l.frota === fim.numero && l.ate === E)) continue;
+    const hist = historico(movs, fim.numero, clienteId, E);
+    // se a máquina saiu deste cliente antes ou durante o mês, ela já entrou como devolvida (2)
+    const saiuAntes = movs.some((x) => (x.tipo === 'devolucao' || x.tipo === 'venda') && x.frota === fim.numero && x.dados.data <= E && x.dados.data >= (hist.inicio ?? '0000') && (x.clienteId === clienteId || x.tipo === 'venda'));
+    if (saiuAntes) continue;
+    const inicio = hist.inicio;
+    const loc = hist.locacao;
+    const s = situacaoDaLocacao(sit.get(clienteId), inicio) as SituacaoFatura | undefined;
+    montar({
+      c,
+      clienteId,
+      clienteNome: c?.nome ?? m.clienteNome,
+      frota: fim.numero,
+      tipo: inicio && inicio > S ? 'entrou' : 'mes',
+      modalidade: loc?.dados.modalidade ?? '',
+      inicio,
+      ate: E,
+      valorFinal: fim.valor,
+      hist,
+      estado: { estado: s?.estado ?? 'pendente', faturadoEm: s?.estado === 'pendente' ? null : (s?.quando ?? null) },
+    });
   }
 
   // 2) devolvidas e vendidas no mês: cobra até o dia informado
