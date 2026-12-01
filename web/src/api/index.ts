@@ -112,6 +112,10 @@ export interface Api {
   darOk(chave: string, obs?: string): Promise<void>;
   desfazerOk(chave: string): Promise<void>;
   registrarMovimentacao(m: NovaMovimentacao): Promise<Movimentacao>;
+  /** corrige uma movimentação (e o que ela mudou no cadastro/ficha); avisos = o que não deu para atualizar */
+  editarMovimentacao(id: string, m: NovaMovimentacao): Promise<{ movimentacao: Movimentacao; avisos: string[] }>;
+  /** exclui (se já aplicada, desfaz o que ela mudou) */
+  excluirMovimentacao(id: string): Promise<void>;
   decidirMovimentacao(id: string, aprovar: boolean, motivo?: string): Promise<Movimentacao>;
   /** venda/compra: anexa o PDF (DANFE) ou o XML da NF-e; arquivo em base64 */
   anexarNfe(id: string, arquivo: string, nome: string): Promise<Movimentacao>;

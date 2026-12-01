@@ -976,6 +976,13 @@ export function criarApp(
       .header('Cache-Control', 'private, no-store');
     return reply.send(createReadStream(caminho));
   });
+  // editar (corrige o que estiver amarrado) e excluir (desfaz o que ela mudou) — todo mundo que lança movimentação
+  app.put<{ Params: { id: string } }>('/api/movimentacoes/:id', { preHandler: exigir(2, 'movimentacoes') }, async (req) => ops.editarMovimentacao(req.params.id, lerMov(req.body), req.usuario.id));
+  app.delete<{ Params: { id: string } }>('/api/movimentacoes/:id', { preHandler: exigir(2, 'movimentacoes') }, async (req) => {
+    ops.excluirMovimentacao(req.params.id, req.usuario.id);
+    for (const ext of ['pdf', 'xml']) if (existsSync(arquivoNfe(req.params.id, ext))) unlinkSync(arquivoNfe(req.params.id, ext));
+    return { ok: true };
+  });
   app.post<{ Params: { id: string } }>('/api/movimentacoes/:id/aprovar', { preHandler: exigir(2, 'aprovacoes') }, async (req) => ops.decidirMovimentacao(req.params.id, req.usuario.id, true));
   app.post<{ Params: { id: string } }>('/api/movimentacoes/:id/recusar', { preHandler: exigir(2, 'aprovacoes') }, async (req) =>
     ops.decidirMovimentacao(req.params.id, req.usuario.id, false, texto((req.body as Record<string, unknown> | undefined)?.motivo, 'motivo', 500)),

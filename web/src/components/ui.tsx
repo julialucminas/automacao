@@ -89,7 +89,7 @@ export function Gaveta({
         aria-modal="true"
         aria-label={titulo}
         // 100dvh: no celular a barra do navegador não esconde o fim; shrink-0: nenhum bloco é espremido, a gaveta rola até o final
-        className={`flex h-[100dvh] w-full ${largo ? 'max-w-[760px]' : 'max-w-[500px]'} flex-col gap-4 overflow-y-auto overscroll-contain bg-white p-6 pb-[max(2rem,env(safe-area-inset-bottom))] [&>*]:shrink-0`}
+        className={`flex h-[100dvh] w-full ${largo ? 'max-w-[760px]' : 'max-w-[500px]'} flex-col gap-4 overflow-y-auto overscroll-contain bg-white p-6 pb-[max(5.5rem,env(safe-area-inset-bottom))] [&>*]:shrink-0`}
       >
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-xl font-bold">{titulo}</h2>

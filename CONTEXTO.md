@@ -377,3 +377,10 @@ A fatura é por cliente, mas a máquina que começou no cliente (`frota.inicio`)
 - `web/src/lib/exportarFaturamento.ts` (testado): uma aba só, "Faturamento", uma linha por máquina/locação do mês: Cliente, Máquina, Situação no mês, De, Até, Dias (de 30), Valor mensal, Sugestão, A cobrar, Proporcional?, Frete do mês, Frete a cobrar, Conferência de frotas, Fatura, Avisos (🔴 resolver antes / 🟡 conferir / 🔵 para saber, com "→ o que fazer"); total a faturar no fim.
 - "A cobrar" em amarelo quando corrigido (pelo financeiro ou correção apontada na conferência).
 - Botão "⬇ Exportar Excel" no Faturamento do mês e na Conferência de frotas. (A versão com abas Resumo/Avisos/Por cliente foi descartada a pedido da Júlia.)
+
+## Editar e excluir movimentação (01/dez)
+- `PUT /api/movimentacoes/:id` e `DELETE /api/movimentacoes/:id` (quem tem movimentacoes 2). Botões "✎ Editar" e "Excluir" na gaveta da movimentação, com aviso do que muda junto.
+- Pendente: só troca os dados / some. Aprovada, mesmo cliente e máquina: `sincronizar` atualiza o que ela gravou no cliente (linha da frota) e na ficha, campo a campo, SÓ se o campo ainda estiver com o valor antigo (senão volta em `avisos`). Mudou cliente/máquina: `desfazer` + `aplicar` de novo.
+- Desfazer (editar com outro cliente/máquina ou excluir aprovada) só se for a última movimentação aprovada das máquinas envolvidas (`conferirUltima`). Usa a fotografia `movimentacoes_antes` (migração 36, gravada ao aplicar desde agora: dono, linha no cliente, campos da ficha, oficina) ou, nas antigas, reconstrói pelos dados (locação/devolução/troca/reajuste; venda/compra antigas não desfazem).
+- Editada: `dados.editada {em, porNome, acao}` e volta a aparecer como "nova" para os outros (apaga movimentacoes_vistas dos outros). Exclusão e edição vão para o Registro de alterações com antes/depois.
+- Gaveta ganhou mais espaço no fim (pb 5.5rem) para o botão de salvar não ficar embaixo do botão flutuante de Avisos.

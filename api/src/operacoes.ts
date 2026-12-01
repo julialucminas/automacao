@@ -50,6 +50,8 @@ export type DadosMov = {
   notas?: NotaMov[];
   /** venda e compra: arquivo da NF-e (PDF/DANFE ou XML), guardado em <pastaDados>/nfe/<id da movimentação>.<ext> */
   nfArquivo?: NfArquivo | null;
+  /** editada depois de lançada (aviso para quem já tinha visto) */
+  editada?: { em: string; porNome: string; acao: string };
   /** compra: identificação da máquina que entra na frota */
   maquina?: { marca: string; modelo: string; serie: string; ano: number | null; capacidade: number | null; combustivel: string };
 };
@@ -403,6 +405,286 @@ export function operacoes(db: Banco, repo: Repositorio, fichas?: Fichas) {
     return cliente.id;
   }
 
+  /** dados guardados na movimentação, a partir do que veio do formulário */
+  const montarDados = (n: NovaMov): DadosMov => ({
+    data: n.data,
+    valor: n.valor,
+    frete: n.frete,
+    gas: n.gas,
+    contrato: n.contrato,
+    fim: n.fim ?? null,
+    prazoPagamento: n.prazoPagamento,
+    emails: n.emails,
+    contatoNome: n.contatoNome,
+    contatoTelefone: n.contatoTelefone,
+    descricao: n.descricao,
+    observacoes: n.observacoes,
+    ...(n.tipo === 'reajuste' ? { itens: n.itens ?? [], percentual: n.percentual ?? null, renovaAte: n.renovaAte ?? null } : {}),
+    ...(n.tipo === 'venda' || n.tipo === 'compra' ? { nf: n.nf ?? '' } : {}),
+    ...(n.tipo === 'locacao' && n.modalidade ? { modalidade: n.modalidade } : {}),
+    ...(n.frete === 'cliente' && n.freteValor ? { freteValor: n.freteValor } : {}),
+    ...(n.obsUrgente && n.observacoes ? { obsUrgente: true } : {}),
+    ...(n.tipo === 'compra' && n.maquina ? { maquina: n.maquina } : {}),
+    ...(n.adicionais?.trim() ? { adicionais: n.adicionais.trim() } : {}),
+  });
+
+  // ---------- desfazer / editar / excluir movimentação aplicada ----------
+  /** campos da ficha que as movimentações mexem (contrato, venda, compra, situação) */
+  const CAMPOS_FICHA_MOV = [
+    ...CAMPOS_CONTRATO,
+    'situacao', 'situacaoMotivo', 'vendaData', 'vendaValor', 'vendaComprador', 'vendaNf',
+    'compraData', 'compraValor', 'compraNf', 'fornecedor', 'descricao', 'marca', 'modelo', 'serie', 'ano', 'capacidade', 'combustivel',
+  ];
+  type EstadoFrota = { dono: string | null; entrada: Frota | null; ficha: Record<string, ValorFicha> | null; oficina: Record<string, unknown> | null };
+  type Estado = Record<string, EstadoFrota>;
+  type MovBase = { tipo: TipoMov; frota: string; frotaNova: string | null; dados: DadosMov };
+
+  const frotasDaMov = (m: MovBase): string[] =>
+    [...new Set([...(m.tipo === 'reajuste' ? (m.dados.itens ?? []).map((i) => i.frota) : [m.frota]), ...(m.frotaNova ? [m.frotaNova] : [])])].filter(Boolean);
+
+  /** fotografia de como estão as máquinas da movimentação (dono, linha no cliente, ficha, oficina) */
+  const capturar = (m: MovBase): Estado => {
+    const e: Estado = {};
+    for (const f of frotasDaMov(m)) {
+      const dono = donoDaFrota(f);
+      const ficha = fichas?.buscar(f) ?? null;
+      e[f] = {
+        dono: dono?.id ?? null,
+        entrada: dono?.frotas.find((x) => x.numero === f) ?? null,
+        ficha: ficha ? Object.fromEntries(CAMPOS_FICHA_MOV.map((k) => [k, ficha[k] ?? null])) : null,
+        oficina: (db.prepare('SELECT * FROM oficina WHERE frota = ?').get(f) as Record<string, unknown> | undefined) ?? null,
+      };
+    }
+    return e;
+  };
+  const guardarEstado = (id: string, e: Estado) =>
+    db.prepare('INSERT INTO movimentacoes_antes (movimentacao_id, estado) VALUES (?, ?) ON CONFLICT (movimentacao_id) DO UPDATE SET estado = excluded.estado').run(id, JSON.stringify(e));
+  const lerEstado = (id: string): Estado | null => {
+    const r = db.prepare('SELECT estado FROM movimentacoes_antes WHERE movimentacao_id = ?').get(id) as { estado: string } | undefined;
+    return r ? (JSON.parse(r.estado) as Estado) : null;
+  };
+
+  /** volta as máquinas para a fotografia (só as linhas dessas máquinas; o resto do cadastro fica como está) */
+  const restaurar = (e: Estado, usuarioId: number, motivo: string) => {
+    for (const [f, s] of Object.entries(e)) {
+      const comQuem = donoDaFrota(f);
+      if (comQuem && comQuem.id !== s.dono) tirarFrota(comQuem, f, usuarioId, motivo);
+      if (s.dono && s.entrada) {
+        const c = repo.buscarCliente(s.dono);
+        repo.salvarCliente({ ...c, frotas: [...c.frotas.filter((x) => x.numero !== f), s.entrada] }, usuarioId, motivo);
+      }
+      if (fichas && (s.ficha || fichas.buscar(f))) fichas.salvar(f, Object.fromEntries(CAMPOS_FICHA_MOV.map((k) => [k, s.ficha?.[k] ?? null])), usuarioId);
+      db.prepare('DELETE FROM oficina WHERE frota = ?').run(f);
+      if (s.oficina) {
+        const o = s.oficina;
+        db.prepare('INSERT INTO oficina (frota, desde, observacao, usuario_id, cliente_id, cliente_nome) VALUES (?, ?, ?, ?, ?, ?)').run(f, o.desde, o.observacao ?? '', o.usuario_id ?? null, o.cliente_id ?? null, o.cliente_nome ?? '');
+      }
+    }
+  };
+
+  /** movimentações lançadas antes de guardarmos a fotografia: desfaz a partir dos dados da própria movimentação */
+  const reconstruir = (m: Movimentacao, usuarioId: number, motivo: string) => {
+    const d = m.dados;
+    if (m.tipo === 'locacao') {
+      const c = m.clienteId ? repo.buscarCliente(m.clienteId) : donoDaFrota(m.frota);
+      if (c?.frotas.some((f) => f.numero === m.frota)) tirarFrota(c, m.frota, usuarioId, motivo);
+      if (fichas?.buscar(m.frota)) fichas.salvar(m.frota, CONTRATO_VAZIO, usuarioId);
+      return;
+    }
+    if (m.tipo === 'devolucao') {
+      if (!m.clienteId) throw new Conflito2('Não sei de qual cliente era essa devolução.');
+      const loc = listarAprovadas()
+        .filter((x) => x.clienteId === m.clienteId && x.dados.data <= d.data && ((x.tipo === 'locacao' && x.frota === m.frota) || (x.tipo === 'troca' && x.frotaNova === m.frota)))
+        .sort((a, b) => b.dados.data.localeCompare(a.dados.data))[0];
+      const c = repo.buscarCliente(m.clienteId);
+      const entrada: Frota = {
+        numero: m.frota,
+        valor: d.valorAnterior ?? loc?.dados.valor ?? 0,
+        descricao: loc?.dados.descricao ?? '',
+        inicio: loc?.tipo === 'locacao' ? loc.dados.data : null,
+        fim: loc?.dados.fim ?? null,
+        contrato: loc?.dados.contrato ?? '',
+        gas: loc?.dados.gas ?? 0,
+        frete: loc?.dados.frete ?? '',
+        ...(loc?.dados.modalidade ? { modalidade: loc.dados.modalidade } : {}),
+      };
+      repo.salvarCliente({ ...c, frotas: [...c.frotas.filter((x) => x.numero !== m.frota), entrada] }, usuarioId, motivo);
+      if (fichas?.buscar(m.frota)) fichas.salvar(m.frota, { contratoValor: entrada.valor, contratoVencimento: entrada.fim ?? null }, usuarioId);
+      return;
+    }
+    if (m.tipo === 'troca') {
+      const c = m.clienteId ? repo.buscarCliente(m.clienteId) : m.frotaNova ? donoDaFrota(m.frotaNova) : undefined;
+      if (!c || !m.frotaNova || !c.frotas.some((f) => f.numero === m.frotaNova)) throw new Conflito2(`A FT${m.frotaNova} não está mais no cliente da troca.`);
+      repo.salvarCliente(
+        { ...c, frotas: c.frotas.map((f) => (f.numero === m.frotaNova ? { ...f, numero: m.frota, valor: d.valorAnterior ?? f.valor } : f)) },
+        usuarioId,
+        motivo,
+      );
+      if (fichas) {
+        const nova = fichas.buscar(m.frotaNova);
+        if (nova) {
+          const contrato: Record<string, ValorFicha> = Object.fromEntries(CAMPOS_CONTRATO.map((k) => [k, nova[k] ?? null]));
+          if (d.valorAnterior != null) contrato.contratoValor = d.valorAnterior;
+          fichas.salvar(m.frota, contrato, usuarioId);
+          fichas.salvar(m.frotaNova, CONTRATO_VAZIO, usuarioId);
+        }
+      }
+      return;
+    }
+    if (m.tipo === 'reajuste') {
+      if (!m.clienteId) throw new Conflito2('Reajuste sem cliente.');
+      const c = repo.buscarCliente(m.clienteId);
+      const itens = d.itens ?? [];
+      repo.salvarCliente({ ...c, frotas: c.frotas.map((f) => { const i = itens.find((x) => x.frota === f.numero); return i ? { ...f, valor: i.antes } : f; }) }, usuarioId, motivo);
+      for (const i of itens) if (fichas?.buscar(i.frota)) fichas.salvar(i.frota, { contratoValor: i.antes }, usuarioId);
+      return;
+    }
+    throw new Conflito2(`Esta ${NOMES_TIPO[m.tipo].toLowerCase()} foi lançada antes desta função existir e não dá para desfazer sozinha. Corrija os dados ou fale com a Júlia.`);
+  };
+
+  const listarAprovadas = () => (db.prepare(`${SELECT_MOV} WHERE m.status = 'aprovada' ORDER BY COALESCE(m.decidida_em, m.criada_em)`).all() as Record<string, unknown>[]).map(deLinhaMov);
+
+  /** só dá para desfazer a última movimentação de cada máquina (as de depois dependem dela) */
+  const conferirUltima = (m: Movimentacao) => {
+    const minhas = frotasDaMov(m);
+    const ordem = (x: Movimentacao) => x.decididaEm ?? x.criadaEm;
+    const depois = listarAprovadas().filter((x) => x.id !== m.id && ordem(x) > ordem(m) && frotasDaMov(x).some((f) => minhas.includes(f)));
+    if (depois.length) {
+      const x = depois[0];
+      throw new Conflito2(
+        `A FT${frotasDaMov(x).find((f) => minhas.includes(f))} já teve outra movimentação depois desta (${NOMES_TIPO[x.tipo].toLowerCase()} de ${x.dados.data.split('-').reverse().join('/')}). Desfaça ou edite a mais recente primeiro.`,
+      );
+    }
+  };
+
+  const desfazer = (m: Movimentacao, usuarioId: number, motivo: string) => {
+    conferirUltima(m);
+    const e = lerEstado(m.id);
+    if (e) restaurar(e, usuarioId, motivo);
+    else reconstruir(m, usuarioId, motivo);
+  };
+
+  /** aviso para os outros: a movimentação volta a aparecer como nova para quem já tinha visto */
+  const marcarEditada = (id: string, usuarioId: number, dados: DadosMov, acao: string) => {
+    const d: DadosMov = { ...dados, editada: { em: agora(), porNome: nomeUsuario(usuarioId), acao } };
+    db.prepare('UPDATE movimentacoes SET dados = ? WHERE id = ?').run(JSON.stringify(d), id);
+    db.prepare('DELETE FROM movimentacoes_vistas WHERE movimentacao_id = ? AND usuario_id != ?').run(id, usuarioId);
+  };
+
+  const vazio = (v: unknown) => (v === undefined || v === null || v === '' ? null : v);
+  const mesmo = (a: unknown, b: unknown) => vazio(a) === vazio(b);
+
+  /**
+   * Correção dos dados sem mudar cliente/máquina: atualiza o que a movimentação gravou no cadastro e na ficha,
+   * mas só o campo que ainda está com o valor antigo (se alguém mudou depois, fica e volta como aviso).
+   */
+  const sincronizar = (m: Movimentacao, o: DadosMov, d: DadosMov, novoComprador: string, usuarioId: number): string[] => {
+    const avisos: string[] = [];
+    const motivo = `correção da ${NOMES_TIPO[m.tipo].toLowerCase()} ${m.frota}`;
+    const naEntrada = (clienteId: string | null, numero: string, pares: [keyof Frota, unknown, unknown, string][]) => {
+      const c = clienteId ? repo.buscarCliente(clienteId) : donoDaFrota(numero);
+      const f = c?.frotas.find((x) => x.numero === numero);
+      if (!c || !f) {
+        if (pares.some(([, a, b]) => !mesmo(a, b))) avisos.push(`A FT${numero} não está mais nesse cliente: o cadastro não foi mudado.`);
+        return;
+      }
+      const nova: Record<string, unknown> = { ...f };
+      let mudou = false;
+      for (const [campo, velho, novo, rotulo] of pares) {
+        if (mesmo(velho, novo)) continue;
+        if (mesmo(f[campo], velho)) {
+          nova[campo] = vazio(novo) === null ? (typeof velho === 'number' ? 0 : campo === 'fim' || campo === 'inicio' || campo === 'freteValor' ? null : '') : novo;
+          mudou = true;
+        } else avisos.push(`${rotulo} da FT${numero} no cadastro não mudou: já tinha sido alterado depois.`);
+      }
+      if (mudou) repo.salvarCliente({ ...c, frotas: c.frotas.map((x) => (x.numero === numero ? (nova as Frota) : x)) }, usuarioId, motivo);
+    };
+    const naFicha = (numero: string, pares: [string, unknown, unknown, string][]) => {
+      const f = fichas?.buscar(numero);
+      if (!fichas || !f) return;
+      const mud: Record<string, ValorFicha> = {};
+      for (const [campo, velho, novo, rotulo] of pares) {
+        if (mesmo(velho, novo)) continue;
+        if (mesmo(f[campo], velho)) mud[campo] = (vazio(novo) as ValorFicha) ?? null;
+        else avisos.push(`${rotulo} na ficha da FT${numero} não mudou: já tinha sido alterado depois.`);
+      }
+      if (Object.keys(mud).length) fichas.salvar(numero, mud, usuarioId);
+    };
+
+    if (m.tipo === 'locacao') {
+      naEntrada(m.clienteId, m.frota, [
+        ['valor', o.valor ?? 0, d.valor ?? 0, 'Valor'],
+        ['inicio', o.data, d.data, 'Início'],
+        ['fim', o.fim, d.fim, 'Término'],
+        ['contrato', o.contrato, d.contrato, 'Tempo de contrato'],
+        ['gas', o.gas, d.gas, 'Gás'],
+        ['frete', o.frete, d.frete, 'Frete'],
+        ['freteValor', o.freteValor, d.freteValor, 'Valor do frete'],
+        ['modalidade', o.modalidade, d.modalidade, 'Modalidade'],
+        ['descricao', o.descricao, d.descricao, 'Descrição'],
+      ]);
+      naFicha(m.frota, [
+        ['contratoValor', o.valor, d.valor, 'Valor do contrato'],
+        ['contratoVencimento', o.fim, d.fim, 'Vencimento do contrato'],
+        ['adicionais', o.adicionais, d.adicionais, 'Adicionais'],
+      ]);
+    } else if (m.tipo === 'troca' && m.frotaNova) {
+      const vo = o.valor ?? o.valorAnterior;
+      const vn = d.valor ?? o.valorAnterior;
+      naEntrada(m.clienteId, m.frotaNova, [
+        ['valor', vo, vn, 'Valor'],
+        ...(o.descricao || d.descricao ? ([['descricao', o.descricao, d.descricao, 'Descrição']] as [keyof Frota, unknown, unknown, string][]) : []),
+      ]);
+      naFicha(m.frotaNova, [
+        ['contratoValor', vo, vn, 'Valor do contrato'],
+        ['adicionais', o.adicionais, d.adicionais, 'Adicionais'],
+      ]);
+    } else if (m.tipo === 'reajuste') {
+      for (const i of d.itens ?? []) {
+        const v = (o.itens ?? []).find((x) => x.frota === i.frota);
+        if (!v) continue;
+        naEntrada(m.clienteId, i.frota, [
+          ['valor', v.novo, i.novo, 'Valor'],
+          ...(o.renovaAte || d.renovaAte ? ([['fim', o.renovaAte, d.renovaAte, 'Término']] as [keyof Frota, unknown, unknown, string][]) : []),
+        ]);
+        naFicha(i.frota, [
+          ['contratoValor', v.novo, i.novo, 'Valor do contrato'],
+          ...(o.renovaAte || d.renovaAte ? ([['contratoVencimento', o.renovaAte, d.renovaAte, 'Vencimento do contrato']] as [string, unknown, unknown, string][]) : []),
+        ]);
+      }
+    } else if (m.tipo === 'venda') {
+      const quando = (x: string) => x.split('-').reverse().join('/');
+      naFicha(m.frota, [
+        ['vendaData', o.data, d.data, 'Data da venda'],
+        ['vendaValor', o.valor, d.valor, 'Valor da venda'],
+        ['vendaNf', o.nf, d.nf, 'NF da venda'],
+        ['vendaComprador', m.clienteNome, novoComprador, 'Comprador'],
+        ['situacaoMotivo', `Vendida${m.clienteNome ? ` para ${m.clienteNome}` : ''} em ${quando(o.data)}`, `Vendida${novoComprador ? ` para ${novoComprador}` : ''} em ${quando(d.data)}`, 'Motivo da baixa'],
+      ]);
+    } else if (m.tipo === 'compra') {
+      const a = o.maquina;
+      const b = d.maquina;
+      naFicha(m.frota, [
+        ['compraData', o.data, d.data, 'Data da compra'],
+        ['compraValor', o.valor, d.valor, 'Valor da compra'],
+        ['compraNf', o.nf, d.nf, 'NF da compra'],
+        ['fornecedor', m.clienteNome, novoComprador, 'Fornecedor'],
+        ['descricao', o.descricao, d.descricao, 'Descrição'],
+        ...(a || b
+          ? ([
+              ['marca', a?.marca, b?.marca, 'Marca'],
+              ['modelo', a?.modelo, b?.modelo, 'Modelo'],
+              ['serie', a?.serie, b?.serie, 'Série'],
+              ['ano', a?.ano, b?.ano, 'Ano'],
+              ['capacidade', a?.capacidade, b?.capacidade, 'Capacidade'],
+              ['combustivel', a?.combustivel, b?.combustivel, 'Combustível'],
+            ] as [string, unknown, unknown, string][])
+          : []),
+      ]);
+    }
+    return avisos;
+  };
+
   return {
     // ---------- movimentações ----------
     /** com usuarioId: diz se ele já viu cada uma ("novas" = não vistas) */
@@ -427,33 +709,18 @@ export function operacoes(db: Banco, repo: Repositorio, fichas?: Fichas) {
         const id = randomUUID();
         const t = agora();
         const clienteNome = n.clienteId ? repo.buscarCliente(n.clienteId).nome : (n.clienteNome ?? '').trim().toUpperCase();
-        const dados: DadosMov = {
-          data: n.data,
-          valor: n.valor,
-          frete: n.frete,
-          gas: n.gas,
-          contrato: n.contrato,
-          fim: n.fim ?? null,
-          prazoPagamento: n.prazoPagamento,
-          emails: n.emails,
-          contatoNome: n.contatoNome,
-          contatoTelefone: n.contatoTelefone,
-          descricao: n.descricao,
-          observacoes: n.observacoes,
-          ...(n.tipo === 'reajuste' ? { itens: n.itens ?? [], percentual: n.percentual ?? null, renovaAte: n.renovaAte ?? null } : {}),
-          ...(n.tipo === 'venda' || n.tipo === 'compra' ? { nf: n.nf ?? '' } : {}),
-          ...(n.tipo === 'locacao' && n.modalidade ? { modalidade: n.modalidade } : {}),
-          ...(n.frete === 'cliente' && n.freteValor ? { freteValor: n.freteValor } : {}),
-          ...(n.obsUrgente && n.observacoes ? { obsUrgente: true } : {}),
-          ...(n.tipo === 'compra' && n.maquina ? { maquina: n.maquina } : {}),
-          ...(n.adicionais?.trim() ? { adicionais: n.adicionais.trim() } : {}),
-        };
+        const dados = montarDados(n);
         let clienteId = n.clienteId ?? null;
-        if (aprovarJa) clienteId = aplicar({ tipo: n.tipo, frota: n.frota, frotaNova: n.frotaNova ?? null, clienteId, clienteNome, dados }, usuarioId);
+        let antes: Estado | null = null;
+        if (aprovarJa) {
+          antes = capturar({ tipo: n.tipo, frota: n.frota, frotaNova: n.frotaNova ?? null, dados });
+          clienteId = aplicar({ tipo: n.tipo, frota: n.frota, frotaNova: n.frotaNova ?? null, clienteId, clienteNome, dados }, usuarioId);
+        }
         db.prepare(
           `INSERT INTO movimentacoes (id, tipo, frota, frota_nova, cliente_id, cliente_nome, dados, status, criada_em, criada_por, decidida_em, decidida_por)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(id, n.tipo, n.frota, n.frotaNova ?? null, clienteId, clienteNome, JSON.stringify(dados), aprovarJa ? 'aprovada' : 'pendente', t, usuarioId, aprovarJa ? t : null, aprovarJa ? usuarioId : null);
+        if (antes) guardarEstado(id, antes);
         // quem registrou já viu
         db.prepare('INSERT OR IGNORE INTO movimentacoes_vistas (usuario_id, movimentacao_id, visto_em) VALUES (?, ?, ?)').run(usuarioId, id, t);
         const resumo =
@@ -488,6 +755,67 @@ export function operacoes(db: Banco, repo: Repositorio, fichas?: Fichas) {
       return buscarMov(id);
     },
 
+
+    /**
+     * Edita uma movimentação. Pendente: só troca os dados. Aprovada:
+     * - mesmo cliente e máquina: corrige os dados e o que eles gravaram no cadastro/ficha (sincronizar);
+     * - cliente ou máquina diferente: desfaz (só se for a última da máquina) e aplica de novo.
+     * Devolve avisos do que não foi possível atualizar.
+     */
+    editarMovimentacao(id: string, n: NovaMov, usuarioId: number): { movimentacao: Movimentacao; avisos: string[] } {
+      return db.transaction(() => {
+        const m = buscarMov(id);
+        if (m.status === 'rejeitada') throw new Conflito2('Essa movimentação foi recusada. Lance uma nova.');
+        if (n.tipo !== m.tipo) throw new Conflito2('Não dá para mudar o tipo da movimentação. Exclua e lance de novo.');
+        const clienteNome = n.clienteId ? repo.buscarCliente(n.clienteId).nome : (n.clienteNome ?? '').trim().toUpperCase();
+        const novos: DadosMov = {
+          ...montarDados(n),
+          ...(m.dados.notas ? { notas: m.dados.notas } : {}),
+          ...(m.dados.nfArquivo ? { nfArquivo: m.dados.nfArquivo } : {}),
+        };
+        const frotaNova = n.frotaNova ?? null;
+        let clienteId = n.clienteId ?? null;
+        let avisos: string[] = [];
+        let acao = 'editou';
+
+        if (m.status === 'aprovada') {
+          const mesmasFrotas = m.tipo === 'reajuste'
+            ? [...frotasDaMov(m)].sort().join() === [...frotasDaMov({ ...m, dados: novos })].sort().join()
+            : m.frota === n.frota && (m.frotaNova ?? null) === frotaNova;
+          const mesmoCliente = m.tipo === 'venda' || m.tipo === 'compra' || (clienteId ?? null) === (m.clienteId ?? null) || (!clienteId && clienteNome === m.clienteNome);
+          if (mesmasFrotas && mesmoCliente) {
+            // guarda o que foi calculado na hora de aplicar
+            if (m.dados.valorAnterior !== undefined) novos.valorAnterior = m.dados.valorAnterior;
+            if (m.tipo === 'reajuste') novos.itens = (novos.itens ?? []).map((i) => ({ ...i, antes: (m.dados.itens ?? []).find((x) => x.frota === i.frota)?.antes ?? i.antes }));
+            avisos = sincronizar(m, m.dados, novos, clienteNome, usuarioId);
+            if (m.tipo !== 'venda' && m.tipo !== 'compra') clienteId = m.clienteId;
+          } else {
+            acao = 'refez';
+            desfazer(m, usuarioId, `edição da ${NOMES_TIPO[m.tipo].toLowerCase()} ${m.frota}`);
+            const base = { tipo: n.tipo, frota: n.frota, frotaNova, dados: novos };
+            guardarEstado(id, capturar(base));
+            clienteId = aplicar({ ...base, clienteId, clienteNome }, usuarioId);
+          }
+        }
+        db.prepare('UPDATE movimentacoes SET frota = ?, frota_nova = ?, cliente_id = ?, cliente_nome = ?, dados = ? WHERE id = ?').run(n.frota, frotaNova, clienteId, clienteNome, JSON.stringify(novos), id);
+        marcarEditada(id, usuarioId, novos, acao);
+        repo.registrarLog(clienteId ?? m.clienteId ?? '', usuarioId, `editou a ${NOMES_TIPO[m.tipo].toLowerCase()} ${m.frota}${n.frota !== m.frota ? ` (agora ${n.frota})` : ''}${avisos.length ? ` — ${avisos.join(' ')}` : ''}`, m.dados, novos, 'movimentacao');
+        return { movimentacao: buscarMov(id), avisos };
+      })();
+    },
+
+    /** Exclui: pendente/recusada só some; aprovada é desfeita antes (só se for a última da máquina). */
+    excluirMovimentacao(id: string, usuarioId: number) {
+      db.transaction(() => {
+        const m = buscarMov(id);
+        if (m.status === 'aprovada') desfazer(m, usuarioId, `exclusão da ${NOMES_TIPO[m.tipo].toLowerCase()} ${m.frota}`);
+        db.prepare('DELETE FROM movimentacoes_vistas WHERE movimentacao_id = ?').run(id);
+        db.prepare('DELETE FROM movimentacoes_antes WHERE movimentacao_id = ?').run(id);
+        db.prepare('DELETE FROM movimentacoes WHERE id = ?').run(id);
+        repo.registrarLog(m.clienteId ?? '', usuarioId, `excluiu a ${NOMES_TIPO[m.tipo].toLowerCase()} ${m.frota}${m.frotaNova ? ` → ${m.frotaNova}` : ''} de ${m.dados.data.split('-').reverse().join('/')}${m.clienteNome ? ` (${m.clienteNome})` : ''}${m.status === 'aprovada' ? ' e desfez o que ela tinha mudado' : ''}`, m.dados, null, 'movimentacao');
+      })();
+    },
+
     decidirMovimentacao(id: string, usuarioId: number, aprovar: boolean, motivo = ''): Movimentacao {
       return db.transaction(() => {
         const m = buscarMov(id);
@@ -495,7 +823,10 @@ export function operacoes(db: Banco, repo: Repositorio, fichas?: Fichas) {
         // quem decide já viu
         db.prepare('INSERT OR IGNORE INTO movimentacoes_vistas (usuario_id, movimentacao_id, visto_em) VALUES (?, ?, ?)').run(usuarioId, id, agora());
         let clienteId = m.clienteId;
-        if (aprovar) clienteId = aplicar(m, usuarioId);
+        if (aprovar) {
+          guardarEstado(id, capturar(m));
+          clienteId = aplicar(m, usuarioId);
+        }
         db.prepare('UPDATE movimentacoes SET status = ?, decidida_em = ?, decidida_por = ?, motivo = ?, cliente_id = ?, dados = ? WHERE id = ?').run(
           aprovar ? 'aprovada' : 'rejeitada',
           agora(),

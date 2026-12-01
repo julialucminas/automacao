@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useEstado } from '../state';
 import type { Cliente, Equipamento, Movimentacao, NovaMovimentacao, TipoMov } from '../types';
@@ -8,7 +8,7 @@ import { formatarReais, lerReais, reaisParaCampo } from '../lib/dinheiro';
 import { emailValido, semAcento } from '../lib/normalizar';
 import { copiarTexto, efeitoNaReceita, fimSugerido, movVazia, NOMES_TIPO, proximoMes, somarMeses, textoMensagem } from '../lib/movimentacao';
 import { dataHora } from '../lib/email';
-import { Chip, Gaveta, type Tom } from '../components/ui';
+import { Chip, Gaveta, Modal, type Tom } from '../components/ui';
 import { BotaoOk } from '../components/BotaoOk';
 import { chaveContrato, chaveNota, chaveObs, urgenciasDe } from '../lib/avisos';
 import { BalaoUrgente } from '../components/Balao';
@@ -115,6 +115,8 @@ export function Movimentacoes() {
   const [filtro, setFiltro] = useState<'todas' | Movimentacao['status']>('todas');
   const [busca, setBusca] = useState('');
   const [nova, setNova] = useState<null | { tipo: TipoMov; clienteId?: string; frota?: string }>(null);
+  const [editando, setEditando] = useState<Movimentacao | null>(null);
+  const [excluindo, setExcluindo] = useState<Movimentacao | null>(null);
   const [eqs, setEqs] = useState<Equipamento[]>([]);
   const [verVencendo, setVerVencendo] = useState(false);
   const aberta = movimentacoes.find((m) => m.id === params.get('id')) ?? null;
@@ -372,14 +374,39 @@ export function Movimentacoes() {
         </section>
       ))}
 
-      {aberta && (
+      {aberta && !editando && (
         <Gaveta aberto fechar={() => setParams({})} titulo={tituloMov(aberta)}>
           <CartaoMov m={aberta} semBorda>
-            <div className="mt-4 flex justify-end">
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              {pode('movimentacoes', 2) && aberta.status !== 'rejeitada' && (
+                <button type="button" className="btn-secondary" onClick={() => setEditando(aberta)}>
+                  ✎ Editar
+                </button>
+              )}
+              {pode('movimentacoes', 2) && (
+                <button type="button" className="btn-secondary text-bad" onClick={() => setExcluindo(aberta)}>
+                  Excluir
+                </button>
+              )}
               <BotaoCopiar texto={() => textoMensagem(aberta)} />
             </div>
           </CartaoMov>
         </Gaveta>
+      )}
+      {editando && (
+        <Gaveta aberto largo={editando.tipo === 'reajuste'} fechar={() => setEditando(null)} titulo={`Editar: ${tituloMov(editando)}`}>
+          <EditarMov m={editando} fechar={() => setEditando(null)} />
+        </Gaveta>
+      )}
+      {excluindo && (
+        <ExcluirMov
+          m={excluindo}
+          fechar={() => setExcluindo(null)}
+          excluida={() => {
+            setExcluindo(null);
+            setParams({});
+          }}
+        />
       )}
       {nova && (
         <Gaveta aberto largo={nova.tipo === 'reajuste'} fechar={() => setNova(null)} titulo="Nova movimentação">
@@ -419,7 +446,7 @@ function NovaMov({ inicial, fechar }: { inicial: { tipo: TipoMov; clienteId?: st
   );
 }
 
-function FormMov({ tipo, frota, clienteId, fechar }: { tipo: TipoMov; frota?: string; clienteId?: string; fechar: () => void }) {
+function FormMov({ tipo, frota, clienteId, fechar, editar }: { tipo: TipoMov; frota?: string; clienteId?: string; fechar: () => void; editar?: Movimentacao }) {
   const { clientes, recarregarOperacoes, aprova: ehFinanceiro, movimentacoes } = useEstado();
   // volta da oficina: já vem com o cliente e com o valor que a máquina tinha nele
   const clienteDado = clienteId ? clientes.find((c) => c.id === clienteId) : undefined;
@@ -427,15 +454,20 @@ function FormMov({ tipo, frota, clienteId, fechar }: { tipo: TipoMov; frota?: st
     tipo === 'locacao' && clienteDado && frota
       ? movimentacoes.find((x) => x.tipo === 'devolucao' && x.status === 'aprovada' && x.frota === frota.replace(/^FT[\s-]*/i, '') && x.clienteId === clienteDado.id)?.dados.valorAnterior
       : null;
-  const [m, setM] = useState<NovaMovimentacao>(() => ({
-    ...movVazia(hojeIso()),
-    tipo,
-    frota: frota ?? '',
-    ...(clienteDado && tipo !== 'devolucao' ? { clienteId: clienteDado.id, clienteNome: clienteDado.nome } : {}),
-  }));
-  const [valorTxt, setValorTxt] = useState(valorDeAntes ? reaisParaCampo(valorDeAntes) : '');
-  const [freteTxt, setFreteTxt] = useState('');
-  const [emailsTxt, setEmailsTxt] = useState('');
+  const [m, setM] = useState<NovaMovimentacao>(() =>
+    editar
+      ? { ...movVazia(editar.dados.data), ...editar.dados, tipo: editar.tipo, frota: editar.frota, frotaNova: editar.frotaNova ?? '', clienteId: editar.clienteId, clienteNome: editar.clienteNome }
+      : {
+          ...movVazia(hojeIso()),
+          tipo,
+          frota: frota ?? '',
+          ...(clienteDado && tipo !== 'devolucao' ? { clienteId: clienteDado.id, clienteNome: clienteDado.nome } : {}),
+        },
+  );
+  const [valorTxt, setValorTxt] = useState(editar ? (editar.dados.valor != null ? reaisParaCampo(editar.dados.valor) : '') : valorDeAntes ? reaisParaCampo(valorDeAntes) : '');
+  const [freteTxt, setFreteTxt] = useState(editar?.dados.freteValor ? reaisParaCampo(editar.dados.freteValor) : '');
+  const [emailsTxt, setEmailsTxt] = useState(editar ? editar.dados.emails.join(', ') : '');
+  const [editada, setEditada] = useState<{ movimentacao: Movimentacao; avisos: string[] } | null>(null);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [feita, setFeita] = useState<Movimentacao | null>(null);
@@ -480,7 +512,13 @@ function FormMov({ tipo, frota, clienteId, fechar }: { tipo: TipoMov; frota?: st
     try {
       const freteValor = m.frete === 'cliente' && freteTxt.trim() ? lerReais(freteTxt) : null;
       if (m.frete === 'cliente' && freteTxt.trim() && freteValor === null) throw new Error(`Não entendi o valor do frete "${freteTxt}".`);
-      const salva = await api.registrarMovimentacao({ ...m, valor, emails, freteValor, clienteNome: m.clienteNome?.trim().toUpperCase() });
+      const corpo = { ...m, valor, emails, freteValor, clienteNome: m.clienteNome?.trim().toUpperCase() };
+      if (editar) {
+        const r = await api.editarMovimentacao(editar.id, corpo);
+        await recarregarOperacoes();
+        return setEditada(r);
+      }
+      const salva = await api.registrarMovimentacao(corpo);
       await recarregarOperacoes();
       setFeita(salva);
     } catch (e) {
@@ -499,6 +537,7 @@ function FormMov({ tipo, frota, clienteId, fechar }: { tipo: TipoMov; frota?: st
     return textoMensagem({ tipo: m.tipo, frota: m.frota, frotaNova: m.frotaNova ?? null, clienteNome: cliente || (m.tipo === 'devolucao' ? ondeEsta[0]?.nome ?? '' : ''), dados: { ...m, valor, emails, freteValor } });
   };
 
+  if (editada) return <Editada r={editada} fechar={fechar} />;
   if (feita) return <Registrada m={feita} fechar={fechar} />;
 
   return (
@@ -542,7 +581,7 @@ function FormMov({ tipo, frota, clienteId, fechar }: { tipo: TipoMov; frota?: st
             .toUpperCase()
             .replace(/^FT[\s-]*/, '')}{' '}
           hoje está em: <b className="text-ink-2">{ondeEsta.map((c) => c.nome).join(', ')}</b>
-          {m.tipo === 'locacao' && ' (sai de lá quando a locação for aprovada)'}
+          {m.tipo === 'locacao' && !editar && ' (sai de lá quando a locação for aprovada)'}
         </p>
       )}
       {(() => {
@@ -750,7 +789,7 @@ function FormMov({ tipo, frota, clienteId, fechar }: { tipo: TipoMov; frota?: st
         </button>
         {m.frota.trim() && <BotaoCopiar texto={mensagemAtual} />}
         <button type="button" className="btn-primary" onClick={registrar} disabled={salvando}>
-          {salvando ? 'Registrando…' : ehFinanceiro ? 'Registrar movimentação' : 'Enviar para aprovação'}
+          {salvando ? (editar ? 'Salvando…' : 'Registrando…') : editar ? 'Salvar alterações' : ehFinanceiro ? 'Registrar movimentação' : 'Enviar para aprovação'}
         </button>
       </div>
     </div>
@@ -802,11 +841,31 @@ export function CampoAdicionais({ valor, mudar, devolucao, naFicha }: { valor: s
 }
 
 /** Venda (máquina sai da frota) e compra (máquina nova entra, com a ficha montada). */
-function FormVendaCompra({ tipo, frota, fechar }: { tipo: 'venda' | 'compra'; frota?: string; fechar: () => void }) {
+function FormVendaCompra({ tipo, frota, fechar, editar }: { tipo: 'venda' | 'compra'; frota?: string; fechar: () => void; editar?: Movimentacao }) {
   const { clientes, recarregarOperacoes, aprova: ehFinanceiro } = useEstado();
   const venda = tipo === 'venda';
-  const [urgente, setUrgente] = useState(false);
-  const [d, setD] = useState({ frota: venda ? (frota ?? '') : '', data: hojeIso(), parte: '', valor: '', nf: '', descricao: '', marca: '', modelo: '', serie: '', ano: '', capacidade: '', combustivel: '', obs: '' });
+  const [urgente, setUrgente] = useState(!!editar?.dados.obsUrgente);
+  const [d, setD] = useState(() => {
+    if (!editar) return { frota: venda ? (frota ?? '') : '', data: hojeIso(), parte: '', valor: '', nf: '', descricao: '', marca: '', modelo: '', serie: '', ano: '', capacidade: '', combustivel: '', obs: '' };
+    const e = editar.dados;
+    const q = e.maquina;
+    return {
+      frota: editar.frota,
+      data: e.data,
+      parte: editar.clienteNome,
+      valor: e.valor != null ? reaisParaCampo(e.valor) : '',
+      nf: e.nf ?? '',
+      descricao: e.descricao,
+      marca: q?.marca ?? '',
+      modelo: q?.modelo ?? '',
+      serie: q?.serie ?? '',
+      ano: q?.ano != null ? String(q.ano) : '',
+      capacidade: q?.capacidade != null ? String(q.capacidade) : '',
+      combustivel: q?.combustivel ?? '',
+      obs: e.observacoes,
+    };
+  });
+  const [editada, setEditada] = useState<{ movimentacao: Movimentacao; avisos: string[] } | null>(null);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [feita, setFeita] = useState<Movimentacao | null>(null);
@@ -870,7 +929,12 @@ function FormVendaCompra({ tipo, frota, fechar }: { tipo: 'venda' | 'compra'; fr
     if (!venda && !d.descricao.trim()) return setErro('Descreva a máquina (ex.: YALE GLP050VX).');
     setSalvando(true);
     try {
-      let salva = await api.registrarMovimentacao(montar());
+      let salva: Movimentacao;
+      let resultadoEdicao: { movimentacao: Movimentacao; avisos: string[] } | null = null;
+      if (editar) {
+        resultadoEdicao = await api.editarMovimentacao(editar.id, montar());
+        salva = resultadoEdicao.movimentacao;
+      } else salva = await api.registrarMovimentacao(montar());
       if (nfe) {
         try {
           salva = await api.anexarNfe(salva.id, await lerBase64(nfe), nfe.name);
@@ -879,7 +943,8 @@ function FormVendaCompra({ tipo, frota, fechar }: { tipo: 'venda' | 'compra'; fr
         }
       }
       await recarregarOperacoes();
-      setFeita(salva);
+      if (resultadoEdicao) setEditada({ ...resultadoEdicao, movimentacao: salva });
+      else setFeita(salva);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível registrar.');
     } finally {
@@ -887,6 +952,7 @@ function FormVendaCompra({ tipo, frota, fechar }: { tipo: 'venda' | 'compra'; fr
     }
   };
 
+  if (editada) return <Editada r={editada} fechar={fechar} aviso={avisoNfe} />;
   if (feita) return <Registrada m={feita} fechar={fechar} aviso={avisoNfe} />;
   const rot = 'flex flex-col gap-1.5';
   return (
@@ -1016,7 +1082,7 @@ function FormVendaCompra({ tipo, frota, fechar }: { tipo: 'venda' | 'compra'; fr
         </button>
         {num && <BotaoCopiar texto={() => textoMensagem({ ...montar(), clienteNome: montar().clienteNome ?? '', dados: montar() })} />}
         <button type="button" className="btn-primary" onClick={registrar} disabled={salvando}>
-          {salvando ? 'Registrando…' : ehFinanceiro ? `Registrar ${tipo}` : 'Enviar para aprovação'}
+          {salvando ? (editar ? 'Salvando…' : 'Registrando…') : editar ? 'Salvar alterações' : ehFinanceiro ? `Registrar ${tipo}` : 'Enviar para aprovação'}
         </button>
       </div>
     </div>
@@ -1024,16 +1090,18 @@ function FormVendaCompra({ tipo, frota, fechar }: { tipo: 'venda' | 'compra'; fr
 }
 
 /** Reajuste: escolhe o cliente, marca as frotas, põe o valor novo (ou um % para todas). */
-function FormReajuste({ clienteInicial, frotaInicial, fechar }: { clienteInicial?: string; frotaInicial?: string; fechar: () => void }) {
+function FormReajuste({ clienteInicial, frotaInicial, fechar, editar }: { clienteInicial?: string; frotaInicial?: string; fechar: () => void; editar?: Movimentacao }) {
   const { clientes, recarregarOperacoes, aprova: ehFinanceiro } = useEstado();
   const comFrotas = useMemo(() => clientes.filter((c) => c.ativo && c.frotas.length).sort((a, b) => a.nome.localeCompare(b.nome)), [clientes]);
-  const [clienteId, setClienteId] = useState(clienteInicial ?? '');
+  const [clienteId, setClienteId] = useState(editar?.clienteId ?? clienteInicial ?? '');
   const cliente = comFrotas.find((c) => c.id === clienteId) ?? null;
-  const [marcadas, setMarcadas] = useState<Record<string, string>>({});
-  const [pctTxt, setPctTxt] = useState('');
-  const [data, setData] = useState(proximoMes(hojeIso()));
-  const [renova, setRenova] = useState('');
-  const [motivo, setMotivo] = useState('');
+  const [marcadas, setMarcadas] = useState<Record<string, string>>(() => Object.fromEntries((editar?.dados.itens ?? []).map((i) => [i.frota, reaisParaCampo(i.novo)])));
+  const [pctTxt, setPctTxt] = useState(editar?.dados.percentual != null ? String(editar.dados.percentual).replace('.', ',') : '');
+  const [data, setData] = useState(editar?.dados.data ?? proximoMes(hojeIso()));
+  const [renova, setRenova] = useState(editar?.dados.renovaAte ?? '');
+  const [motivo, setMotivo] = useState(editar?.dados.observacoes ?? '');
+  const [editada, setEditada] = useState<{ movimentacao: Movimentacao; avisos: string[] } | null>(null);
+  const primeira = useRef(!!editar);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [aditivo, setAditivo] = useState<File | null>(null);
@@ -1042,6 +1110,11 @@ function FormReajuste({ clienteInicial, frotaInicial, fechar }: { clienteInicial
 
   // ao trocar de cliente: marca a frota que veio do aviso (ou todas, se só tem uma)
   useEffect(() => {
+    // editando: a primeira vez mantém o que estava na movimentação
+    if (primeira.current) {
+      primeira.current = false;
+      return;
+    }
     if (!cliente) return setMarcadas({});
     const ini = cliente.frotas.filter((f) => (frotaInicial ? f.numero === frotaInicial : cliente.frotas.length === 1));
     setMarcadas(Object.fromEntries(ini.map((f) => [f.numero, ''])));
@@ -1081,9 +1154,9 @@ function FormReajuste({ clienteInicial, frotaInicial, fechar }: { clienteInicial
     setSalvando(true);
     try {
       const p = pctTxt.trim() ? Number(pctTxt.replace(',', '.')) : null;
-      const salva = await api.registrarMovimentacao({
+      const corpoReajuste = {
         ...movVazia(data),
-        tipo: 'reajuste',
+        tipo: 'reajuste' as const,
         frota: prontos.map((i) => i.frota).join(', '),
         clienteId: cliente.id,
         clienteNome: cliente.nome,
@@ -1092,7 +1165,13 @@ function FormReajuste({ clienteInicial, frotaInicial, fechar }: { clienteInicial
         percentual: p !== null && Number.isFinite(p) ? p : null,
         renovaAte: renova || null,
         observacoes: motivo,
-      });
+      };
+      if (editar) {
+        const r = await api.editarMovimentacao(editar.id, corpoReajuste);
+        await recarregarOperacoes();
+        return setEditada(r);
+      }
+      const salva = await api.registrarMovimentacao(corpoReajuste);
       // aditivo / novo contrato: vai para o histórico do contrato dessas máquinas e para a pasta do cliente
       if (aditivo) {
         try {
@@ -1118,6 +1197,7 @@ function FormReajuste({ clienteInicial, frotaInicial, fechar }: { clienteInicial
     }
   };
 
+  if (editada) return <Editada r={editada} fechar={fechar} />;
   if (feita) return <Registrada m={feita} fechar={fechar} aviso={avisoAditivo} />;
   const mensagemAtual = () =>
     textoMensagem({ tipo: 'reajuste', frota: prontos.map((i) => i.frota).join(', '), clienteNome: cliente?.nome ?? '', dados: { ...movVazia(data), itens: prontos, renovaAte: renova || null, observacoes: motivo } });
@@ -1259,7 +1339,7 @@ function FormReajuste({ clienteInicial, frotaInicial, fechar }: { clienteInicial
         </button>
         {prontos.length > 0 && <BotaoCopiar texto={mensagemAtual} />}
         <button type="button" className="btn-primary" onClick={registrar} disabled={salvando || !cliente}>
-          {salvando ? 'Registrando…' : ehFinanceiro ? 'Registrar reajuste' : 'Enviar para aprovação'}
+          {salvando ? (editar ? 'Salvando…' : 'Registrando…') : editar ? 'Salvar alterações' : ehFinanceiro ? 'Registrar reajuste' : 'Enviar para aprovação'}
         </button>
       </div>
     </div>
@@ -1383,6 +1463,133 @@ export function BotaoCopiar({ texto, rotulo = 'Copiar mensagem', className = 'bt
 }
 
 /** Depois de registrar: mostra a mensagem pronta para o grupo. */
+
+/** O que a movimentação mudou no cadastro (para o aviso de editar/excluir). */
+function oQueMudou(m: Movimentacao): string {
+  const ft = `FT${m.frota}`;
+  switch (m.tipo) {
+    case 'locacao':
+      return `a ${ft} entrou em ${m.clienteNome || 'um cliente'} (valor, início, contrato e frete no cadastro do cliente e na ficha da máquina)`;
+    case 'devolucao':
+      return `a ${ft} saiu de ${m.clienteNome || 'um cliente'}`;
+    case 'troca':
+      return `a FT${m.frotaNova} entrou no lugar da ${ft} em ${m.clienteNome || 'um cliente'}`;
+    case 'reajuste':
+      return `o valor de ${(m.dados.itens ?? []).map((i) => `FT${i.frota}`).join(', ')} em ${m.clienteNome} mudou`;
+    case 'venda':
+      return `a ${ft} foi baixada como vendida${m.dados.valorAnterior != null ? ' e saiu do cliente' : ''}`;
+    case 'compra':
+      return `a ${ft} entrou na frota (ficha da máquina)`;
+  }
+}
+
+/** Editar: abre o formulário do tipo já preenchido, com o aviso do que muda junto. */
+function EditarMov({ m, fechar }: { m: Movimentacao; fechar: () => void }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div role="note" className="rounded-[10px] border border-warn/40 bg-warn-soft px-3.5 py-3 text-[13px] text-warn-strong">
+        {m.status === 'aprovada' ? (
+          <>
+            <b>Atenção:</b> esta movimentação já está no cadastro ({oQueMudou(m)}). Ao salvar, isso é corrigido junto e o Faturamento do mês e a Conferência se atualizam.
+            Se mudar o <b>cliente</b> ou a <b>máquina</b>, ela é desfeita e lançada de novo (só dá se for a última movimentação da máquina). A edição fica no Registro de alterações e aparece como nova para os outros.
+          </>
+        ) : (
+          <>Ainda aguardando aprovação: ao salvar, só os dados dela mudam.</>
+        )}
+      </div>
+      {m.tipo === 'reajuste' ? (
+        <FormReajuste editar={m} fechar={fechar} />
+      ) : m.tipo === 'venda' || m.tipo === 'compra' ? (
+        <FormVendaCompra tipo={m.tipo} editar={m} fechar={fechar} />
+      ) : (
+        <FormMov tipo={m.tipo} editar={m} fechar={fechar} />
+      )}
+    </div>
+  );
+}
+
+function Editada({ r, fechar, aviso }: { r: { movimentacao: Movimentacao; avisos: string[] }; fechar: () => void; aviso?: string }) {
+  const texto = textoMensagem(r.movimentacao);
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="rounded-[10px] bg-ok-soft px-3 py-2.5 text-[14px] text-ok">
+        {r.movimentacao.status === 'aprovada' ? 'Alterações salvas e corrigidas no cadastro.' : 'Alterações salvas.'}
+      </p>
+      {r.avisos.length > 0 && (
+        <div role="alert" className="rounded-[10px] bg-warn-soft px-3 py-2.5 text-[13px] text-warn-strong">
+          <b>Não foi atualizado no cadastro:</b>
+          <ul className="mt-1 list-disc pl-5">
+            {r.avisos.map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {aviso && (
+        <p role="alert" className="rounded-[10px] bg-warn-soft px-3 py-2.5 text-[13px] text-warn-strong">
+          {aviso}
+        </p>
+      )}
+      <span className="label">Mensagem corrigida para o grupo</span>
+      <pre className="whitespace-pre-wrap rounded-xl border border-line bg-[#F8F7F3] p-3 font-sans text-[13.5px]">{texto}</pre>
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-secondary" onClick={fechar}>
+          Fechar
+        </button>
+        <BotaoCopiar texto={() => texto} className="btn-primary" />
+      </div>
+    </div>
+  );
+}
+
+/** Excluir: confirma com o aviso do que vai ser desfeito. */
+function ExcluirMov({ m, fechar, excluida }: { m: Movimentacao; fechar: () => void; excluida: () => void }) {
+  const { recarregarOperacoes, avisar } = useEstado();
+  const [erro, setErro] = useState('');
+  const [excluindo, setExcluindo] = useState(false);
+  const excluir = async () => {
+    setExcluindo(true);
+    setErro('');
+    try {
+      await api.excluirMovimentacao(m.id);
+      await recarregarOperacoes();
+      avisar(`${tituloMov(m)} excluída.`);
+      excluida();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível excluir.');
+    } finally {
+      setExcluindo(false);
+    }
+  };
+  return (
+    <Modal aberto fechar={fechar} titulo={`Excluir: ${tituloMov(m)}?`}>
+      <div className="flex flex-col gap-3 text-[14px]">
+        {m.status === 'aprovada' ? (
+          <p className="rounded-[10px] border border-warn/40 bg-warn-soft px-3.5 py-3 text-[13px] text-warn-strong">
+            <b>Atenção:</b> ela já está no cadastro ({oQueMudou(m)}). Excluir <b>desfaz isso</b>: volta como estava antes dela. Só dá se for a última movimentação da máquina.
+          </p>
+        ) : (
+          <p className="text-ink-2">Ela ainda não entrou no cadastro: só some da lista.</p>
+        )}
+        <p className="text-[13px] text-ink-3">Fica anotado no Registro de alterações quem excluiu e o que ela tinha.</p>
+        {erro && (
+          <p role="alert" className="rounded-[10px] bg-bad-soft px-3 py-2 text-[13px] text-bad-strong">
+            {erro}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={fechar}>
+            Cancelar
+          </button>
+          <button type="button" className="btn bg-bad text-white hover:opacity-90" disabled={excluindo} onClick={() => void excluir()}>
+            {excluindo ? 'Excluindo…' : 'Excluir'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function Registrada({ m, fechar, aviso }: { m: Movimentacao; fechar: () => void; aviso?: string }) {
   const texto = textoMensagem(m);
   return (
@@ -1449,6 +1656,7 @@ export function CartaoMov({ m, children, semBorda }: { m: Movimentacao; children
         Registrada por {m.criadaPorNome || '—'} em {dataHora(m.criadaEm)}
         {m.decididaEm && ` · ${m.status === 'aprovada' ? 'aprovada' : 'recusada'} por ${m.decididaPorNome ?? '—'} em ${dataHora(m.decididaEm)}`}
         {m.motivo && ` · motivo: ${m.motivo}`}
+        {m.dados.editada && <b className="text-warn-strong">{` · ${m.dados.editada.acao === 'refez' ? 'refeita' : 'editada'} por ${m.dados.editada.porNome || '—'} em ${dataHora(m.dados.editada.em)}`}</b>}
       </p>
       {children}
     </article>

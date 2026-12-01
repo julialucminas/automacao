@@ -229,6 +229,8 @@ export type DadosMov = {
   notas?: NotaMov[];
   /** venda e compra: arquivo da NF-e anexado (PDF/DANFE ou XML) */
   nfArquivo?: NfArquivo | null;
+  /** editada depois de lançada (aviso para quem já tinha visto) */
+  editada?: { em: string; porNome: string; acao: string };
   /** compra: identificação da máquina que entra */
   maquina?: { marca: string; modelo: string; serie: string; ano: number | null; capacidade: number | null; combustivel: string };
 };

@@ -11,7 +11,7 @@ let app: ReturnType<typeof criarApp>;
 let banco: ReturnType<typeof abrirBanco>;
 let pasta = '';
 const cookies: Record<string, string> = {};
-const como = (quem: string) => (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: unknown) =>
+const como = (quem: string) => (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
   app.inject({ method, url, payload: payload as object, headers: { cookie: cookies[quem] } });
 const b64 = (s: string) => Buffer.from(s).toString('base64');
 const PDF = b64('%PDF-1.4\n% danfe de teste\n');
@@ -390,5 +390,92 @@ describe('relação de faturamento: correções', () => {
     expect((await a('GET', '/api/faturamento-ajustes?mes=2026-11')).json()).toHaveLength(0);
     expect((await a('PUT', '/api/faturamento-ajustes', { mes: '2026-13', chave: 'x', valor: 1 })).statusCode).toBe(400);
     expect((await como('junior')('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'x', valor: 1 })).statusCode).toBe(403);
+  });
+});
+
+describe('editar e excluir movimentação', () => {
+  const cli = async (nome: string) => (await como('angelise')('POST', '/api/clientes', { nome, para: [`f@${nome.toLowerCase()}.com`] })).json();
+  const clientes = async () => (await como('angelise')('GET', '/api/clientes')).json() as Array<{ id: string; nome: string; frotas: Array<Record<string, unknown>> }>;
+  const ficha = async (frota: string) => ((await como('angelise')('GET', '/api/equipamentos')).json() as Array<Record<string, unknown>>).find((e) => e.frota === frota) ?? {};
+  const loc = (clienteId: string, frota: string, extra: object = {}) => ({ tipo: 'locacao', frota, clienteId, data: '2026-11-03', valor: 300000, contrato: '12 meses', fim: '2027-11-02', ...extra });
+
+  it('corrigir dados da locação atualiza cliente e ficha; o que mudou depois fica e vira aviso', async () => {
+    const a = como('angelise');
+    const c = await cli('ACME');
+    await a('PUT', '/api/equipamentos/50', { dados: { marca: 'Hyster' } } as never);
+    const m = (await a('POST', '/api/movimentacoes', loc(c.id, '50', { adicionais: 'Bateria' }))).json();
+    const r = await a('PUT', `/api/movimentacoes/${m.id}`, loc(c.id, '50', { data: '2026-11-05', valor: 320000, fim: '2027-11-04', adicionais: 'Bateria, carregador', frete: 'cliente', freteValor: 40000 }));
+    expect(r.statusCode).toBe(200);
+    expect(r.json().avisos).toEqual([]);
+    const f = (await clientes()).find((x) => x.id === c.id)!.frotas[0];
+    expect(f).toMatchObject({ numero: '50', valor: 320000, inicio: '2026-11-05', fim: '2027-11-04', frete: 'cliente', freteValor: 40000 });
+    expect(await ficha('50')).toMatchObject({ contratoValor: 320000, contratoVencimento: '2027-11-04', adicionais: 'Bateria, carregador', marca: 'Hyster' });
+    // reajuste depois: corrigir o valor da locação não desfaz o reajuste
+    await a('POST', '/api/movimentacoes', { tipo: 'reajuste', clienteId: c.id, data: '2026-11-20', itens: [{ frota: '50', novo: 350000 }] });
+    const r2 = (await a('PUT', `/api/movimentacoes/${m.id}`, loc(c.id, '50', { data: '2026-11-05', valor: 330000, fim: '2027-11-04', adicionais: 'Bateria, carregador', frete: 'cliente', freteValor: 40000 }))).json();
+    expect(r2.avisos.join(' ')).toMatch(/Valor da FT50 no cadastro não mudou/);
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas[0].valor).toBe(350000);
+    expect(r2.movimentacao.dados).toMatchObject({ valor: 330000, editada: { porNome: 'Angelise', acao: 'editou' } });
+  });
+
+  it('cliente errado: desfaz e aplica no certo (só se for a última da máquina)', async () => {
+    const a = como('angelise');
+    const errado = await cli('ERRADO');
+    const certo = await cli('CERTO');
+    const m = (await a('POST', '/api/movimentacoes', loc(errado.id, '60'))).json();
+    const r = await como('junior')('PUT', `/api/movimentacoes/${m.id}`, loc(certo.id, '60'));
+    expect(r.statusCode).toBe(200);
+    const cs = await clientes();
+    expect(cs.find((x) => x.id === errado.id)!.frotas).toEqual([]);
+    expect(cs.find((x) => x.id === certo.id)!.frotas.map((f) => f.numero)).toEqual(['60']);
+    expect(r.json().movimentacao).toMatchObject({ clienteId: certo.id, vista: true });
+    // vira "nova" para quem já tinha visto (aviso)
+    const daAngelise = ((await a('GET', '/api/movimentacoes')).json() as Array<{ id: string; vista: boolean }>).find((x) => x.id === m.id)!;
+    expect(daAngelise.vista).toBe(false);
+    // depois de uma devolução, a locação não pode mais trocar de cliente
+    await a('POST', '/api/movimentacoes', { tipo: 'devolucao', frota: '60', data: '2026-11-20' });
+    const r2 = await a('PUT', `/api/movimentacoes/${m.id}`, loc(errado.id, '60'));
+    expect(r2.statusCode).toBe(409);
+    expect(r2.json().erro ?? r2.body).toMatch(/já teve outra movimentação depois/);
+  });
+
+  it('excluir devolução devolve a máquina ao cliente como estava; excluir locação tira', async () => {
+    const a = como('angelise');
+    const c = await cli('BETA');
+    const l = (await a('POST', '/api/movimentacoes', loc(c.id, '70', { modalidade: 'contrato' }))).json();
+    const antes = (await clientes()).find((x) => x.id === c.id)!.frotas[0];
+    const d = (await a('POST', '/api/movimentacoes', { tipo: 'devolucao', frota: '70', data: '2026-11-25' })).json();
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas).toEqual([]);
+    expect((await a('DELETE', `/api/movimentacoes/${l.id}`)).statusCode).toBe(409); // a devolução é mais nova
+    expect((await a('DELETE', `/api/movimentacoes/${d.id}`)).statusCode).toBe(200);
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas[0]).toEqual(antes);
+    expect((await a('DELETE', `/api/movimentacoes/${l.id}`)).statusCode).toBe(200);
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas).toEqual([]);
+    expect(((await a('GET', '/api/movimentacoes')).json() as unknown[]).length).toBe(0);
+  });
+
+  it('movimentação antiga (sem fotografia) também é desfeita: troca volta para a máquina anterior', async () => {
+    const a = como('angelise');
+    const c = await cli('GAMA');
+    await a('POST', '/api/movimentacoes', loc(c.id, '12'));
+    const t = (await a('POST', '/api/movimentacoes', { tipo: 'troca', frota: '12', frotaNova: '33', clienteId: c.id, data: '2026-11-10', valor: 360000 })).json();
+    banco.prepare('DELETE FROM movimentacoes_antes WHERE movimentacao_id = ?').run(t.id);
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas[0]).toMatchObject({ numero: '33', valor: 360000 });
+    expect((await a('DELETE', `/api/movimentacoes/${t.id}`)).statusCode).toBe(200);
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas[0]).toMatchObject({ numero: '12', valor: 300000 });
+  });
+
+  it('pendente do Júnior: edita só os dados; técnico não edita nem exclui', async () => {
+    const c = await cli('DELTA');
+    banco
+      .prepare(`INSERT INTO movimentacoes (id, tipo, frota, frota_nova, cliente_id, cliente_nome, dados, status, criada_em, criada_por) VALUES ('00000000-0000-4000-8000-000000000001', 'locacao', '80', NULL, ?, 'DELTA', ?, 'pendente', ?, 3)`)
+      .run(c.id, JSON.stringify({ data: '2026-11-03', valor: 300000, frete: '', gas: 0, contrato: '', prazoPagamento: '', emails: [], contatoNome: '', contatoTelefone: '', descricao: '', observacoes: '' }), new Date().toISOString());
+    const m = { id: '00000000-0000-4000-8000-000000000001' };
+    const r = (await como('junior')('PUT', `/api/movimentacoes/${m.id}`, loc(c.id, '81', { valor: 1000 }))).json();
+    expect(r.movimentacao).toMatchObject({ frota: '81', status: 'pendente', dados: { valor: 1000 } });
+    expect((await clientes()).find((x) => x.id === c.id)!.frotas).toEqual([]);
+    expect((await como('tecnico')('PUT', `/api/movimentacoes/${m.id}`, loc(c.id, '81'))).statusCode).toBe(403);
+    expect((await como('tecnico')('DELETE', `/api/movimentacoes/${m.id}`)).statusCode).toBe(403);
+    expect((await como('junior')('DELETE', `/api/movimentacoes/${m.id}`)).statusCode).toBe(200);
   });
 });

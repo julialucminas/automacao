@@ -681,6 +681,12 @@ export const mockApi: Api = {
   async registrarMovimentacao() {
     throw new Error('Movimentações só funcionam no sistema (faturas.lucminas.com.br).');
   },
+  async editarMovimentacao() {
+    throw new Error('Indisponível na demonstração.');
+  },
+  async excluirMovimentacao() {
+    throw new Error('Indisponível na demonstração.');
+  },
   async decidirMovimentacao() {
     throw new Error('Indisponível na demonstração.');
   },

@@ -109,6 +109,10 @@ export const httpApi: Api = {
   darOk: (chave, obs) => chamar('POST', '/api/avisos-ok', { chave, obs: obs ?? '' }).then(() => undefined),
   desfazerOk: (chave) => chamar('POST', '/api/avisos-ok/desfazer', { chave }).then(() => undefined),
   registrarMovimentacao: (m) => chamar('POST', '/api/movimentacoes', m),
+  editarMovimentacao: (id, m) => chamar('PUT', `/api/movimentacoes/${id}`, m),
+  excluirMovimentacao: async (id) => {
+    await chamar('DELETE', `/api/movimentacoes/${id}`);
+  },
   anexarNfe: (id, arquivo, nome) => chamar('POST', `/api/movimentacoes/${id}/nfe`, { arquivo, nome }),
   listarEntregas: (f) => chamar('GET', `/api/entregas${f ? `?frota=${encodeURIComponent(f)}` : ''}`),
   salvarChecklistEntrega: (id, d) => chamar('PUT', `/api/entregas/${id}/checklist`, d),

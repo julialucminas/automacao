@@ -578,6 +578,8 @@ const MIGRACOES = [
      atualizado_por INTEGER REFERENCES usuarios(id),
      PRIMARY KEY (mes, chave)
    );`,
+  // 36: como estavam cliente(s), ficha(s) e oficina das máquinas antes de cada movimentação aplicada (para desfazer/editar)
+  `CREATE TABLE movimentacoes_antes (movimentacao_id TEXT PRIMARY KEY, estado TEXT NOT NULL);`,
 ];
 
 export function abrirBanco(caminho: string) {
