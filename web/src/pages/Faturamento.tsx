@@ -94,7 +94,7 @@ export function Faturamento() {
     setExportando(true);
     try {
       const conferencia = await api.listarConferencia(mes).catch(() => null);
-      await gerarExcelFaturamento({ mes, linhas, clientes, ajustes, conferencia });
+      await gerarExcelFaturamento({ mes, linhas, clientes, ajustes, conferencia, fichas });
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'Não foi possível gerar a planilha.', 'bad');
     } finally {

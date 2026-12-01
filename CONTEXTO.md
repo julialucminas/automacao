@@ -374,6 +374,6 @@ A fatura é por cliente, mas a máquina que começou no cliente (`frota.inicio`)
 - Mês que já passou fica estável: devolução/venda/troca/reajuste registrados DEPOIS do mês não tiram a máquina nem mudam o valor daquele mês (`noFimDoMes` e o passo 1b em relacaoFaturamento.ts). `marcarConferencia` aceita máquina que saiu no mês ou depois dele. As marcas da conferência (tabela `conferencias`) não foram alteradas.
 
 ## Excel do faturamento (01/dez)
-- `web/src/lib/exportarFaturamento.ts` (testado): uma aba só, "Faturamento", uma linha por locação do mês (Cliente, CNPJ, Máquina, De, Até, Dias, Valor mensal, Valor a cobrar, Frete, Total, Situação, Observação) e o total a faturar no fim. Sem avisos (a Júlia pediu sem "frufru"); só a linha corrigida (valor corrigido pelo financeiro ou correção apontada na conferência) fica amarela.
-- Valor a cobrar usa a correção do financeiro quando houver; Observação traz entrou/devolvida/proporcional, troca/reajuste, frete do cliente sem valor, valor corrigido e correção apontada na conferência.
-- Botão "⬇ Exportar Excel" no Faturamento do mês e na Conferência de frotas.
+- `web/src/lib/exportarFaturamento.ts` (testado): uma aba só, "Faturamento", uma linha por máquina/locação do mês: Cliente, Máquina, Situação no mês, De, Até, Dias (de 30), Valor mensal, Sugestão, A cobrar, Proporcional?, Frete do mês, Frete a cobrar, Conferência de frotas, Fatura, Avisos (🔴 resolver antes / 🟡 conferir / 🔵 para saber, com "→ o que fazer"); total a faturar no fim.
+- "A cobrar" em amarelo quando corrigido (pelo financeiro ou correção apontada na conferência).
+- Botão "⬇ Exportar Excel" no Faturamento do mês e na Conferência de frotas. (A versão com abas Resumo/Avisos/Por cliente foi descartada a pedido da Júlia.)

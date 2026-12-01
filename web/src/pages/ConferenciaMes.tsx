@@ -149,8 +149,15 @@ export function ConferenciaMes() {
   const exportar = async () => {
     setExportando(true);
     try {
-      const ajs = await api.listarAjustesFaturamento(ref).catch(() => []);
-      await gerarExcelFaturamento({ mes: ref, linhas: linhas.map((x) => x.l), clientes, ajustes: new Map(ajs.map((a) => [a.chave, a])), conferencia: marcas });
+      const [ajs, eqs] = await Promise.all([api.listarAjustesFaturamento(ref).catch(() => []), api.listarEquipamentos().catch(() => [])]);
+      await gerarExcelFaturamento({
+        mes: ref,
+        linhas: linhas.map((x) => x.l),
+        clientes,
+        ajustes: new Map(ajs.map((a) => [a.chave, a])),
+        conferencia: marcas,
+        fichas: new Map(eqs.map((e) => [e.frota, e])),
+      });
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'Não foi possível gerar a planilha.', 'bad');
     } finally {

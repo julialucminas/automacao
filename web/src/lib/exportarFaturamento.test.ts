@@ -31,26 +31,31 @@ describe('planilha do faturamento', () => {
     { referencia: '2026-11', clienteId: 'cimbra', frota: '50', status: 'ok', valor: 300000, descricao: '', observacao: '', quando: '', usuario: 'Júnior' },
   ];
   const aj: AjusteFaturamento = { mes: '2026-11', chave: linhas.find((l) => l.clienteId === 'cimbra')!.chave, valor: 110000, obs: 'combinado 11 dias', atualizadoEm: '', atualizadoPor: 'Angelise' };
-  const p = montarPlanilhaFaturamento({ mes: '2026-11', linhas, clientes, ajustes: new Map([[aj.chave, aj]]), conferencia });
-  const rows = (p.dados[0] as { value: unknown }[][]).map((r) => r.map((c) => c.value));
+  const p = montarPlanilhaFaturamento({ mes: '2026-11', linhas, clientes, ajustes: new Map([[aj.chave, aj]]), conferencia, fichas: new Map() });
+  const celulas = p.dados[0] as { value: unknown; backgroundColor?: string }[][];
+  const rows = celulas.map((r) => r.map((c) => c.value));
+  const de = (nome: string) => rows.find((r) => r[0] === nome)!;
 
-  it('uma linha por locação, total com valor corrigido e frete', () => {
-    expect(rows[0]).toEqual(['Cliente', 'CNPJ', 'Máquina', 'De', 'Até', 'Dias', 'Valor mensal', 'Valor a cobrar', 'Frete', 'Total', 'Situação', 'Observação']);
-    const cimbra = rows.find((r) => r[0] === 'CIMBRA')!;
-    expect(cimbra.slice(5, 11)).toEqual([10, 3000, 1100, 400, 1500, 'A faturar']);
-    expect(cimbra[11]).toBe('Devolvida em 10/11 - proporcional; valor corrigido: combinado 11 dias');
-    expect(rows.find((r) => r[0] === 'WEIR')![11]).toBe('correção na conferência: valor é 1.200');
-    expect(rows.find((r) => r[0] === 'ORTHO')![11]).toContain('Frete entrega 25/11: cliente (sem valor)');
+  it('uma aba, uma linha por máquina, com avisos e total', () => {
+    expect(p.sheets).toEqual(['Faturamento']);
+    expect(rows[0][14]).toBe('Avisos');
+    expect(de('CIMBRA').slice(5, 10)).toEqual([10, 3000, 1000, 1100, 'Sim']);
+    expect(String(de('CIMBRA')[14])).toContain('🟡 Devolvida em 10/11');
+    expect(String(de('CIMBRA')[14])).toContain('🔵 Valor corrigido pelo financeiro');
+    expect(String(de('WEIR')[14])).toMatch(/^🔴 Correção apontada na conferência: valor é 1.200/);
+    expect(String(de('ORTHO')[14])).toContain('🔴 Cliente sem e-mail');
+    expect(String(de('ORTHO')[14])).toContain('🟡 Ainda não conferida');
+    expect(de('ESQUIPA')[14]).toBeNull();
     const total = rows[rows.length - 1];
     expect(total[0]).toBe('Total a faturar');
-    expect(total[9]).toBe((110000 + 40000 + Math.round((360000 * 6) / 30) + 280000 + 100000) / 100);
+    expect(total[13]).toBe((110000 + 40000 + Math.round((360000 * 6) / 30) + 280000 + 100000) / 100);
   });
 
-  it('linha corrigida (financeiro ou conferência) fica amarela; as outras não', () => {
-    const cor = (nome: string) => (p.dados[0] as { value: unknown; backgroundColor?: string }[][]).find((r) => r[0].value === nome)!.map((c) => c.backgroundColor);
-    expect(cor('CIMBRA').every((c) => c === CORRIGIDO)).toBe(true);
-    expect(cor('WEIR').every((c) => c === CORRIGIDO)).toBe(true);
-    expect(cor('ESQUIPA').some(Boolean)).toBe(false);
+  it('valor corrigido (financeiro ou conferência) fica amarelo', () => {
+    const cor = (nome: string) => celulas.find((r) => r[0].value === nome)![8].backgroundColor;
+    expect(cor('CIMBRA')).toBe(CORRIGIDO);
+    expect(cor('WEIR')).toBe(CORRIGIDO);
+    expect(cor('ESQUIPA')).toBeUndefined();
   });
 
   it('gera um .xlsx que abre', async () => {
