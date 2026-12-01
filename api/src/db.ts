@@ -69,7 +69,7 @@ export type ClienteInput = Omit<Cliente, 'id' | 'ativo' | 'criadoEm' | 'atualiza
 
 export type Faturamento = { clienteId: string; data: string; marcadoEm: string; marcadoPor: string; origem: 'manual' | 'envio' };
 /** Correção da Angelise no valor sugerido de uma linha da relação de faturamento (centavos; null = vale a sugestão). */
-export type AjusteFaturamento = { mes: string; chave: string; valor: number | null; obs: string; atualizadoEm: string; atualizadoPor: string };
+export type AjusteFaturamento = { mes: string; chave: string; valor: number | null; obs: string; de: string | null; ate: string | null; atualizadoEm: string; atualizadoPor: string };
 
 export type Envio = {
   id: string;
@@ -580,6 +580,9 @@ const MIGRACOES = [
    );`,
   // 36: como estavam cliente(s), ficha(s) e oficina das máquinas antes de cada movimentação aplicada (para desfazer/editar)
   `CREATE TABLE movimentacoes_antes (movimentacao_id TEXT PRIMARY KEY, estado TEXT NOT NULL);`,
+  // 37: correção do período cobrado na relação de faturamento (modo faturamento)
+  `ALTER TABLE faturamento_ajustes ADD COLUMN de TEXT;
+   ALTER TABLE faturamento_ajustes ADD COLUMN ate TEXT;`,
 ];
 
 export function abrirBanco(caminho: string) {
@@ -930,22 +933,22 @@ export function repositorio(db: Banco) {
       return (
         db
           .prepare(
-            `SELECT a.mes, a.chave, a.valor, a.obs, a.atualizado_em, COALESCE(u.nome, '') AS nome
+            `SELECT a.mes, a.chave, a.valor, a.obs, a.de, a.ate, a.atualizado_em, COALESCE(u.nome, '') AS nome
              FROM faturamento_ajustes a LEFT JOIN usuarios u ON u.id = a.atualizado_por WHERE a.mes = ?`,
           )
-          .all(mes) as { mes: string; chave: string; valor: number | null; obs: string; atualizado_em: string; nome: string }[]
-      ).map((r) => ({ mes: r.mes, chave: r.chave, valor: r.valor, obs: r.obs, atualizadoEm: r.atualizado_em, atualizadoPor: r.nome }));
+          .all(mes) as { mes: string; chave: string; valor: number | null; obs: string; de: string | null; ate: string | null; atualizado_em: string; nome: string }[]
+      ).map((r) => ({ mes: r.mes, chave: r.chave, valor: r.valor, obs: r.obs, de: r.de, ate: r.ate, atualizadoEm: r.atualizado_em, atualizadoPor: r.nome }));
     },
-    /** valor null e sem observação = volta para a sugestão (apaga a correção) */
-    salvarAjusteFaturamento(mes: string, chave: string, valor: number | null, obs: string, usuarioId: number) {
-      if (valor === null && !obs) {
+    /** valor null, sem observação e sem período = volta para a sugestão (apaga a correção) */
+    salvarAjusteFaturamento(mes: string, chave: string, valor: number | null, obs: string, usuarioId: number, periodo: { de: string | null; ate: string | null } = { de: null, ate: null }) {
+      if (valor === null && !obs && !periodo.de && !periodo.ate) {
         db.prepare('DELETE FROM faturamento_ajustes WHERE mes = ? AND chave = ?').run(mes, chave);
         return null;
       }
       db.prepare(
-        `INSERT INTO faturamento_ajustes (mes, chave, valor, obs, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (mes, chave) DO UPDATE SET valor = excluded.valor, obs = excluded.obs, atualizado_em = excluded.atualizado_em, atualizado_por = excluded.atualizado_por`,
-      ).run(mes, chave, valor, obs, agora(), usuarioId);
+        `INSERT INTO faturamento_ajustes (mes, chave, valor, obs, de, ate, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (mes, chave) DO UPDATE SET valor = excluded.valor, obs = excluded.obs, de = excluded.de, ate = excluded.ate, atualizado_em = excluded.atualizado_em, atualizado_por = excluded.atualizado_por`,
+      ).run(mes, chave, valor, obs, periodo.de, periodo.ate, agora(), usuarioId);
       return this.listarAjustesFaturamento(mes).find((a) => a.chave === chave) ?? null;
     },
     marcarFaturado(clienteId: string, data: string, usuarioId: number, origem: 'manual' | 'envio' = 'manual') {

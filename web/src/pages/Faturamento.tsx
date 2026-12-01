@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEstado } from '../state';
 import { api } from '../api';
 import type { AjusteFaturamento, Equipamento, Faturamento as FaturamentoTipo } from '../types';
-import { montarFaturamento, ROTULO_TIPO, type LinhaFaturamento } from '../lib/relacaoFaturamento';
+import { cobrancaDaLinha, montarFaturamento, ROTULO_TIPO, type LinhaFaturamento } from '../lib/relacaoFaturamento';
 import { situacaoFaturas, ROTULO_FATURA, type EstadoFatura } from '../lib/faturado';
 import { dataCurta, diasNoMes } from '../lib/calendario';
 import { referenciaAtual, referenciaPorExtenso } from '../lib/email';
@@ -62,7 +62,7 @@ export function Faturamento() {
 
   const linhas = useMemo(() => montarFaturamento(mes, clientes, movimentacoes, envios, faturamentos), [mes, clientes, movimentacoes, envios, faturamentos]);
   const sit = useMemo(() => situacaoFaturas(clientes, envios, faturamentos, mes), [clientes, envios, faturamentos, mes]);
-  const cobrar = (l: LinhaFaturamento) => ajustes.get(l.chave)?.valor ?? l.sugerido;
+  const cobrar = (l: LinhaFaturamento) => cobrancaDaLinha(l, ajustes.get(l.chave)).valor;
 
   const passa = (l: LinhaFaturamento, f: Filtro) =>
     f === 'todas' ||

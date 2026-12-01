@@ -389,6 +389,12 @@ describe('relação de faturamento: correções', () => {
     expect((await a('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'c1|30|2026-11-01|devolvida', valor: null, obs: '' })).json().ajuste).toBeNull();
     expect((await a('GET', '/api/faturamento-ajustes?mes=2026-11')).json()).toHaveLength(0);
     expect((await a('PUT', '/api/faturamento-ajustes', { mes: '2026-13', chave: 'x', valor: 1 })).statusCode).toBe(400);
+    // período corrigido (modo faturamento)
+    const p = (await a('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'k2', valor: null, obs: '', de: '2026-11-05', ate: '2026-11-30' })).json().ajuste;
+    expect(p).toMatchObject({ de: '2026-11-05', ate: '2026-11-30', valor: null });
+    expect((await a('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'k2', de: '2026-11-20', ate: '2026-11-05' })).statusCode).toBe(400);
+    expect((await a('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'k2', de: '2026-11-20' })).statusCode).toBe(400);
+    expect((await a('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'k2', valor: null, obs: '' })).json().ajuste).toBeNull();
     expect((await como('junior')('PUT', '/api/faturamento-ajustes', { mes: '2026-11', chave: 'x', valor: 1 })).statusCode).toBe(403);
   });
 });

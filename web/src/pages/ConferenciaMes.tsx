@@ -7,6 +7,7 @@ import type { Cliente, Conferencia, Frota } from '../types';
 import { montarFaturamento, ROTULO_TIPO, type LinhaFaturamento } from '../lib/relacaoFaturamento';
 import { dataCurta } from '../lib/calendario';
 import { FretesDoMes } from '../components/FretesDoMes';
+import { ModoFaturamento } from '../components/ModoFaturamento';
 import { gerarExcelFaturamento } from '../lib/exportarFaturamento';
 import { formatarReais, lerReais, reaisParaCampo } from '../lib/dinheiro';
 import { referenciaAtual, referenciaTitulo, dataHora } from '../lib/email';
@@ -50,6 +51,23 @@ export function ConferenciaMes() {
   const [erro, setErro] = useState('');
   const [filtro, setFiltro] = useState<Filtro>('pendente');
   const [busca, setBusca] = useState('');
+  // modo faturamento: para quem emite as faturas (uma fatura por empresa); lembra a escolha neste navegador
+  const verFaturamento = pode('envio', 1) || admin;
+  const [modo, setModo] = useState<'lista' | 'faturamento'>(() => {
+    try {
+      return localStorage.getItem('conferencia:modo') === 'faturamento' ? 'faturamento' : 'lista';
+    } catch {
+      return 'lista';
+    }
+  });
+  const mudarModo = (v: 'lista' | 'faturamento') => {
+    setModo(v);
+    try {
+      localStorage.setItem('conferencia:modo', v);
+    } catch {
+      /* sem armazenamento: só não lembra */
+    }
+  };
   const [editando, setEditando] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
 
@@ -229,6 +247,33 @@ export function ConferenciaMes() {
         </div>
       </div>
 
+      {verFaturamento && (
+        <div className="flex w-fit items-center gap-1 rounded-xl border border-line bg-white p-1" role="tablist" aria-label="Modo de ver">
+          {(
+            [
+              ['lista', 'Conferência por frota'],
+              ['faturamento', '🧾 Modo faturamento (por empresa)'],
+            ] as const
+          ).map(([v, r]) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={modo === v}
+              onClick={() => mudarModo(v)}
+              className={`h-9 rounded-lg px-3.5 text-[13px] font-semibold ${modo === v ? 'bg-ink text-white' : 'text-ink-2 hover:bg-canvas'}`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {modo === 'faturamento' && verFaturamento ? (
+        <ModoFaturamento mes={ref} marcas={marcas} />
+      ) : (
+        <>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar">
           {FILTROS.map((f) => (
@@ -345,6 +390,8 @@ export function ConferenciaMes() {
             );
           })}
         </ul>
+      )}
+        </>
       )}
     </div>
   );

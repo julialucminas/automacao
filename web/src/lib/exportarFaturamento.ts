@@ -1,5 +1,5 @@
 import type { AjusteFaturamento, Cliente, Conferencia, Equipamento } from '../types';
-import { textoFrete, type LinhaFaturamento } from './relacaoFaturamento';
+import { cobrancaDaLinha, textoFrete, type LinhaFaturamento } from './relacaoFaturamento';
 import { liberacaoFaturar } from './etiquetas';
 import { paraData } from './calendario';
 
@@ -82,7 +82,8 @@ export function avisosDaLinha(l: LinhaFaturamento, e: EntradaPlanilha, cliente: 
   const a: Aviso[] = [];
   const add = (gravidade: Gravidade, aviso: string, fazer: string) => a.push({ gravidade, clienteId: l.clienteId, cliente: l.clienteNome, frota: ft(l), aviso, fazer });
   const aj = e.ajustes.get(l.chave);
-  const valor = aj?.valor ?? l.sugerido;
+  const cob = cobrancaDaLinha(l, aj);
+  const valor = cob.valor;
   const pend = l.estado !== 'faturado';
 
   if (!l.valorMensal) add('atencao', 'Locação sem valor mensal cadastrado', 'Confirmar o valor com a operação antes de emitir');
@@ -101,6 +102,7 @@ export function avisosDaLinha(l: LinhaFaturamento, e: EntradaPlanilha, cliente: 
     if (f.valor) add('conferir', textoFrete(f), `Incluir frete de ${brl(f.valor)} na fatura`);
     else add('atencao', `${textoFrete(f)}`, 'Frete por conta do cliente sem valor: confirmar o valor');
   }
+  if (cob.periodoCorrigido) add('info', `Período corrigido pelo financeiro: ${dm(cob.de)} a ${dm(cob.ate)} (${cob.dias}/30)${aj?.obs ? `: ${aj.obs}` : ''}`, `Cobrar ${brl(valor)}`);
   if (aj && aj.valor != null) add('info', `Valor corrigido pelo financeiro para ${brl(aj.valor)} (sugestão era ${brl(l.sugerido)})${aj.obs ? `: ${aj.obs}` : ''}`, 'Usar o valor corrigido');
   else if (aj?.obs) add('info', `Observação do financeiro: ${aj.obs}`, '—');
   if (l.estado === 'devolvido') add('atencao', 'A fatura foi enviada, mas o e-mail voltou', 'Corrigir o e-mail e reenviar');
@@ -117,7 +119,7 @@ export const CORRIGIDO = COR.corrigido;
 
 export function montarPlanilhaFaturamento(e: EntradaPlanilha) {
   const porId = new Map(e.clientes.map((c) => [c.id, c]));
-  const valorDe = (l: LinhaFaturamento) => e.ajustes.get(l.chave)?.valor ?? l.sugerido;
+  const valorDe = (l: LinhaFaturamento) => cobrancaDaLinha(l, e.ajustes.get(l.chave)).valor;
 
   const linhas: Linha[] = [
     ['Cliente', 'Máquina', 'Situação no mês', 'De', 'Até', 'Dias (de 30)', 'Valor mensal', 'Sugestão', 'A cobrar', 'Proporcional?', 'Frete do mês', 'Frete a cobrar', 'Conferência de frotas', 'Fatura', 'Avisos'].map(cab),
@@ -142,7 +144,7 @@ export function montarPlanilhaFaturamento(e: EntradaPlanilha) {
       .sort((x, y) => ORDEM_GRAV[x.gravidade] - ORDEM_GRAV[y.gravidade]);
     const pior = avs[0]?.gravidade;
     // corrigido (pelo financeiro ou na conferência): "A cobrar" em amarelo para chamar atenção
-    const corrigido = aj?.valor != null || m?.status === 'alterado';
+    const corrigido = aj?.valor != null || !!(aj?.de && aj?.ate) || m?.status === 'alterado';
     if (l.estado !== 'faturado') {
       soma += valorDe(l);
       somaFrete += freteCliente(l);
@@ -154,9 +156,9 @@ export function montarPlanilhaFaturamento(e: EntradaPlanilha) {
         wrap: true,
         ...(l.tipo === 'mes' ? {} : { color: l.tipo === 'entrou' ? COR.azul : COR.laranja, fontWeight: 'bold' as const }),
       }),
-      data(l.de),
-      data(l.ate),
-      num(l.dias, { align: 'center' }),
+      data(cobrancaDaLinha(l, aj).de, cobrancaDaLinha(l, aj).periodoCorrigido ? { backgroundColor: COR.corrigido } : {}),
+      data(cobrancaDaLinha(l, aj).ate, cobrancaDaLinha(l, aj).periodoCorrigido ? { backgroundColor: COR.corrigido } : {}),
+      num(cobrancaDaLinha(l, aj).dias, { align: 'center' }),
       reais(l.valorMensal || null),
       reais(l.sugerido),
       reais(valorDe(l), { fontWeight: 'bold', ...(corrigido ? { backgroundColor: COR.corrigido } : {}) }),

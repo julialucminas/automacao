@@ -336,3 +336,19 @@ export function textoFrete(f: FreteMes): string {
   const rot = { entrega: 'entrega', retirada: 'retirada', troca: 'troca' }[f.tipo];
   return `Frete ${rot} ${dm(f.data)}: ${f.quem === 'lucminas' ? 'por conta da Lucminas' : `cliente${f.valor ? ` ${brl(f.valor)}` : ' (sem valor)'}`}`;
 }
+
+/**
+ * O que cobrar de uma linha, com a correção do financeiro: período corrigido (recalcula o proporcional sobre 30 dias)
+ * e/ou valor digitado (vale por cima de tudo).
+ */
+export function cobrancaDaLinha(l: LinhaFaturamento, aj?: { valor: number | null; de?: string | null; ate?: string | null } | null) {
+  const periodoCorrigido = !!(aj?.de && aj?.ate);
+  const de = periodoCorrigido ? aj!.de! : l.de;
+  const ate = periodoCorrigido ? aj!.ate! : l.ate;
+  const dias = periodoCorrigido ? dias30(de, ate) : l.dias;
+  const base = periodoCorrigido ? proporcional(l.valorMensal, dias) : l.sugerido;
+  return { de, ate, dias, base, valor: aj?.valor ?? base, periodoCorrigido, valorCorrigido: aj?.valor != null, proporcional: periodoCorrigido ? dias < 30 : l.proporcional };
+}
+
+/** valor proporcional sobre 30 dias */
+export const valorProporcional = (valor: number, dias: number) => proporcional(valor, dias);

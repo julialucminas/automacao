@@ -367,7 +367,12 @@ export function criarApp(
     if (!chave) throw new Invalido('Linha não informada.');
     const valor = b.valor === null || b.valor === undefined ? null : Number(b.valor);
     if (valor !== null && (!Number.isInteger(valor) || valor < 0 || valor > 100_000_000)) throw new Invalido('Valor inválido.');
-    return { ajuste: repo.salvarAjusteFaturamento(lerMes(b.mes), chave, valor, texto(b.obs, 'obs', 500), req.usuario.id) };
+    const mes = lerMes(b.mes);
+    const de = lerDataIso(b.de, 'Início do período') ?? null;
+    const ate = lerDataIso(b.ate, 'Fim do período') ?? null;
+    if ((de && !ate) || (!de && ate)) throw new Invalido('Informe o início e o fim do período.');
+    if (de && ate && de > ate) throw new Invalido('O início do período está depois do fim.');
+    return { ajuste: repo.salvarAjusteFaturamento(mes, chave, valor, texto(b.obs, 'obs', 500), req.usuario.id, { de, ate }) };
   });
 
   // ---------- faturamentos (calendário) ----------

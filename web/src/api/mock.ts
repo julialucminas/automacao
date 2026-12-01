@@ -265,13 +265,13 @@ export const mockApi: Api = {
   async listarAjustesFaturamento(mes) {
     return [...AJUSTES_DEMO.values()].filter((a) => a.mes === mes);
   },
-  async salvarAjusteFaturamento(mes, chave, valor, obs) {
+  async salvarAjusteFaturamento(mes, chave, valor, obs, periodo) {
     const k = `${mes}|${chave}`;
-    if (valor === null && !obs) {
+    if (valor === null && !obs && !periodo?.de) {
       AJUSTES_DEMO.delete(k);
       return { ajuste: null };
     }
-    const ajuste = { mes, chave, valor, obs, atualizadoEm: new Date().toISOString(), atualizadoPor: 'Demonstração' };
+    const ajuste = { mes, chave, valor, obs, de: periodo?.de ?? null, ate: periodo?.ate ?? null, atualizadoEm: new Date().toISOString(), atualizadoPor: 'Demonstração' };
     AJUSTES_DEMO.set(k, ajuste);
     return { ajuste };
   },
